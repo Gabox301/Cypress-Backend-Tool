@@ -3,8 +3,26 @@
 // ============================================
 import { pluginConfig } from "$lib/stores.svelte";
 
-/** Snapshot al importar (histórico). Preferir `logDebug`, que lee config viva. */
-export const DEBUG = (Cypress.expose("CYPRESS_PLUGIN_DEBUG") as boolean) ?? false;
+/**
+ * Lectura perezosa y tolerante del flag expuesto por Cypress.
+ *
+ * No se evalúa al importar: `debug.ts` está en el grafo de los comandos y se
+ * importa en contextos donde `Cypress` aún no existe (unit tests) o donde
+ * `Cypress.expose` puede lanzar. Una excepción en el cuerpo del módulo rompía
+ * el import completo del plugin antes de registrar nada. Cada llamada está
+ * guardada, de modo que un `expose` hostil solo degrada el flag a `false`.
+ *
+ * Histórico: se prefería este snapshot sobre `logDebug`, que lee la config viva
+ * del store y responde a `configure({ CYPRESS_PLUGIN_DEBUG })` sin reimportar.
+ */
+export function DEBUG(): boolean {
+  try {
+    if (typeof Cypress === "undefined" || typeof Cypress.expose !== "function") return false;
+    return Boolean(Cypress.expose("CYPRESS_PLUGIN_DEBUG"));
+  } catch {
+    return false;
+  }
+}
 
 export function logDebug(...args: unknown[]) {
   // Lectura viva (no el snapshot `DEBUG`): `configure({ CYPRESS_PLUGIN_DEBUG })`

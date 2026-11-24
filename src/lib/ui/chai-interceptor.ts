@@ -169,6 +169,47 @@ function ensureCookiesMap(expectObj: Record<string, unknown>): Record<string, un
 }
 
 /**
+ * Reconoce `expect(x).to.be.null` / `.to.be.undefined`, las únicas aserciones
+ * que Chai despacha SIN expected/actual (el interceptor debe sintetizarlos).
+ *
+ * No se busca "null"/"undefined" como substring del template: `.include('null')`
+ * o `.property('null')` también lo mencionan y registraban una expectativa null
+ * falsa. La decisión usa los flags + el valor observado:
+ * - `flags.negate`: negación real de Chai (misma semántica que #13);
+ * - `flags.property`: marcador del overlay de `.property()` — una aserción de
+ *   propiedad nunca es una aserción nullish sobre el target;
+ * - `flags.null` / `flags.undefined`: variantes/plugins de Chai que los exponen
+ *   (el core de Chai no los setea);
+ * - template EXACTO de Chai como fallback (`... to be null$`);
+ * - `target` (`this._obj`): una aserción no negada solo pasa si el target es
+ *   realmente nullish, así que cualquier otro target descarta el falso positivo.
+ */
+function resolveNullishAssertion(
+  target: unknown,
+  expected: unknown,
+  actual: unknown,
+  flags: Record<string, unknown> | undefined,
+  message: unknown,
+  negatedMsg: unknown,
+): "null" | "undefined" | null {
+  if (expected !== undefined || actual !== undefined) return null;
+  if (flags?.property === true) return null;
+  const negated = flags?.negate === true;
+  const template = typeof (negated ? negatedMsg : message) === "string" ? String(negated ? negatedMsg : message) : "";
+  const kind =
+    flags?.null === true || /(?:^|\s)be null$/.test(template)
+      ? "null"
+      : flags?.undefined === true || /(?:^|\s)be undefined$/.test(template)
+        ? "undefined"
+        : null;
+  if (!kind) return null;
+  // Un `.to.be.null`/.to.be.undefined no negado pasa SOLO si el target es
+  // nullish; un objeto que contiene "null" en el texto no es esta aserción.
+  if (!negated && (kind === "null" ? target !== null : target !== undefined)) return null;
+  return kind;
+}
+
+/**
  * Procesa una aserción de Chai y la vincula con la llamada API más reciente.
  */
 export function recordAssertionOnApiCall(
@@ -200,6 +241,27 @@ export function recordAssertionOnApiCall(
   const assertionPassed =
     extra?.passed === undefined ? true : negated ? !extra.passed : extra.passed;
   if (!assertionPassed) return;
+  // null/undefined sin expected/actual: sintetiza con el target observado, no
+  // por substring del mensaje (#chai-b). Se hace aquí para que la atribución
+  // completa sea verificable sin montar el realm de Chai.
+  const nullishKind = resolveNullishAssertion(
+    target,
+    expected,
+    actual,
+    extra?.flags as Record<string, unknown> | undefined,
+    extra?.message,
+    extra?.negatedMsg,
+  );
+  if (nullishKind) {
+    if (negated) {
+      // Negada: el valor OBSERVADO es la evidencia (verde), nunca el prohibido.
+      expected = target;
+      actual = target;
+    } else {
+      expected = nullishKind === "null" ? null : undefined;
+      actual = target;
+    }
+  }
   // En una aserción negada, `expected` es el valor PROHIBIDO: registrar el valor
   // observado es lo que refleja la aserción (verde), nunca el prohibido (mismatch).
   const expectedValue = negated && actual !== undefined ? actual : expected;
@@ -438,45 +500,10 @@ export function setupChaiExpectInterceptor() {
     showDiff?: boolean,
   ) {
     try {
-      // Detectar aserciones de tipo `expect(x).to.be.null` / `not.be.null` donde
-      // Chai no pasa expected/actual (ambos undefined) pero el mensaje menciona null.
-      // Para `not.be.null` sobre un string, el usuario quiere verde (match), no amarillo.
-      // Amarillo solo si el valor REAL es null/undefined (decisión del usuario).
-      let effExpected: unknown = expected;
-      let effActual: unknown = actual;
-      const msgStr = String(message) + "|" + String(negatedMsg);
-      const isNullAssertion = /null/.test(msgStr);
-      const isUndefinedAssertion = /undefined/.test(msgStr);
-      const isNegated = !!(this as unknown as { __flags?: Record<string, unknown> }).__flags
-        ?.negate;
-      if (expected === undefined && actual === undefined && isNullAssertion) {
-        if (isNegated) {
-          // not.be.null sobre string → verde: seteamos expected = actual (mismo valor)
-          effExpected = this._obj;
-          effActual = this._obj;
-          debugLog(
-            "null-assert negated target=",
-            safePreview(String(this._obj).slice(0, 60)),
-            "=> green",
-          );
-        } else {
-          effExpected = null;
-          effActual = this._obj;
-          debugLog("null-assert target=", safePreview(String(this._obj).slice(0, 60)));
-        }
-      } else if (expected === undefined && actual === undefined && isUndefinedAssertion) {
-        if (isNegated) {
-          effExpected = this._obj;
-          effActual = this._obj;
-        } else {
-          effExpected = undefined;
-          effActual = this._obj;
-        }
-      }
-      recordAssertionOnApiCall(this._obj, effExpected, effActual, {
+      recordAssertionOnApiCall(this._obj, expected, actual, {
         message,
         negatedMsg,
-        flags: (this as unknown as { __flags?: unknown }).__flags,
+        flags: this.__flags,
         passed: expression,
       });
     } catch (err) {
@@ -502,9 +529,26 @@ export function setupChaiExpectInterceptor() {
   // para no pisar lo que este último pueda haber escrito cuando expected es escalar.
   if (typeof proto.property === "function") {
     const originalProperty = proto.property;
-    proto.property = function (this: { _obj?: unknown }, ...args: unknown[]) {
+    proto.property = function (
+      this: { _obj?: unknown; __flags?: Record<string, unknown> },
+      ...args: unknown[]
+    ) {
       const targetObjBefore = this._obj;
-      const result = originalProperty.apply(this, args);
+      // El assert interno de `.property(name)` no trae expected/actual y su
+      // template puede mencionar "null"/"undefined" (nombre de la propiedad):
+      // el marcador permite al interceptor descartar la síntesis nullish.
+      const flags = this.__flags;
+      const previousPropertyFlag = flags?.property;
+      if (flags) flags.property = true;
+      let result: unknown;
+      try {
+        result = originalProperty.apply(this, args);
+      } finally {
+        if (flags) {
+          if (previousPropertyFlag === undefined) delete flags.property;
+          else flags.property = previousPropertyFlag;
+        }
+      }
       try {
         const propName = args[0] as string;
         const expectedVal = args.length > 1 ? args[1] : undefined;

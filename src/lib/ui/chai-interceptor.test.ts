@@ -1,6 +1,6 @@
 import { apiCalls, clearApiCalls } from "$lib/stores.svelte";
 import type { ApiCall } from "$lib/types";
-import { beforeEach, describe, it, vi, expect as vitestExpect } from "vite-plus/test";
+import { afterEach, beforeEach, describe, it, vi, expect as vitestExpect } from "vite-plus/test";
 import {
   findPathInObject,
   recordAssertionOnApiCall,
@@ -507,4 +507,134 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
       vitestExpect(apiCalls[0].expect).toBeUndefined();
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// chai fragilidad — aserciones null/undefined sin expected/actual
+//
+// `expect(x).to.be.null` / `.to.be.undefined` son las únicas aserciones que
+// Chai despacha sin expected/actual: el interceptor debe sintetizarlos. Antes
+// se reconocían con un substring "null"/"undefined" sobre el template, así que
+// `.include('null')` o un `.property('null')` sobre el body también disparaban
+// la síntesis y registraban una expectativa null falsa. Estos tests fijan la
+// decisión por flags (`negate`, `property`, `null`, `undefined`) + el valor
+// observado (`this._obj`), no por substring suelto.
+//
+// El módulo se re-importa por test: `setupChaiExpectInterceptor()` es idempotente
+// por instancia y el test de cookies de arriba ya lo instaló.
+// ---------------------------------------------------------------------------
+describe("chai-interceptor — aserciones null/undefined", () => {
+  const NULL_MSG = "expected #{this} to be null";
+  const NULL_NEG = "expected #{this} not to be null";
+
+  type FakeProto = {
+    assert: (expression: boolean, message: unknown, negatedMsg: unknown, expected?: unknown, actual?: unknown) => unknown;
+  };
+
+  async function installFakeChai(body: unknown): Promise<{
+    call: ApiCall;
+    proto: FakeProto;
+  }> {
+    vi.resetModules();
+    const stores = await import("$lib/stores.svelte");
+    const { setupChaiExpectInterceptor } = await import("./chai-interceptor");
+    const call: ApiCall = {
+      id: "nullish-1",
+      request: { url: "https://example.com", method: "GET" },
+      response: { status: 200, statusText: "OK", headers: {}, body, duration: 5, size: 5 },
+      timestamp: Date.now(),
+    };
+    stores.apiCalls.push(call);
+    const proto: FakeProto = { assert: () => true };
+    (globalThis as Record<string, unknown>).chai = { Assertion: { prototype: proto } };
+    setupChaiExpectInterceptor();
+    // El interceptor muta la entrada VIVA del store (proxy): el objeto crudo
+    // empujado no recibe las escrituras del proxy (ver #8 en entry-refresh).
+    return { call: stores.apiCalls[0] as ApiCall, proto };
+  }
+
+  /** Invoca el `assert` ya interceptado como lo haría Chai (this = assertion). */
+  function runAssert(
+    proto: FakeProto,
+    target: unknown,
+    message: string,
+    negatedMsg: string,
+    flags: Record<string, unknown>,
+    passed: boolean,
+  ): void {
+    (
+      proto.assert as unknown as (
+        this: { _obj?: unknown; __flags?: Record<string, unknown> },
+        expression: boolean,
+        message: unknown,
+        negatedMsg: unknown,
+      ) => unknown
+    ).call({ _obj: target, __flags: flags }, passed, message, negatedMsg);
+  }
+
+  afterEach(() => {
+    delete (globalThis as Record<string, unknown>).chai;
+    vi.unstubAllGlobals();
+  });
+
+  it(".to.be.null sintetiza la expectativa null sobre el campo observado", async () => {
+    const { call, proto } = await installFakeChai({ name: null, ok: true });
+
+    runAssert(proto, null, NULL_MSG, NULL_NEG, { negate: false }, true);
+
+    vitestExpect((call.expect as Record<string, unknown> | undefined)?.body).toEqual({
+      name: null,
+    });
+  });
+
+  it(".to.not.be.null conserva la semántica negada de #13 (valor observado)", async () => {
+    const { call, proto } = await installFakeChai({ name: "Alice" });
+
+    // Chai entrega `expression` SIN aplicar la negación: una negada exitosa llega false.
+    runAssert(proto, "Alice", NULL_MSG, NULL_NEG, { negate: true }, false);
+
+    vitestExpect((call.expect as Record<string, unknown> | undefined)?.body).toEqual({
+      name: "Alice",
+    });
+  });
+
+  it("no sintetiza null desde un template que solo menciona 'null' (.include)", async () => {
+    const { call, proto } = await installFakeChai("has null inside");
+
+    runAssert(
+      proto,
+      "has null inside",
+      "expected #{this} to include 'null'",
+      "expected #{this} to not include 'null'",
+      { negate: false },
+      true,
+    );
+
+    // Antes: expected=null sintético => expect.body = null. Ahora no hay null.
+    vitestExpect((call.expect as Record<string, unknown> | undefined)?.body).not.toBeNull();
+  });
+
+  it("el flag property impide la síntesis null (aserción .property en curso)", async () => {
+    const { call, proto } = await installFakeChai({ name: null });
+
+    // El overlay de `.property()` marca flags.property mientras corre su assert.
+    runAssert(proto, { name: null }, NULL_MSG, NULL_NEG, { negate: false, property: true }, true);
+
+    vitestExpect((call.expect as Record<string, unknown> | undefined)?.body).not.toBeNull();
+  });
+
+  it("reconoce el flag null de variantes de Chai que sí lo exponen", async () => {
+    const { call, proto } = await installFakeChai({ name: null });
+
+    // Chai core no setea flags.null; una variante/plugin puede hacerlo. El
+    // template no contiene "to be null", así que solo el flag identifica la aserción.
+    runAssert(proto, null, "custom assertion failed", "custom negated assertion failed", {
+      negate: false,
+      null: true,
+    }, true);
+
+    vitestExpect((call.expect as Record<string, unknown> | undefined)?.body).toEqual({
+      name: null,
+    });
+  });
 });

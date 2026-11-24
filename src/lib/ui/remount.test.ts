@@ -1,6 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ApiCall } from "$lib/types";
-import { ensurePluginMounted, mountEntry, teardownPluginUI } from "./index";
+import { refreshEntry } from "./entry-refresh";
+import {
+  ensurePluginMounted,
+  mountEntry,
+  reserveEntry,
+  sweepOrphanEntryPlaceholders,
+  teardownPluginUI,
+} from "./index";
 import { EntryRegistry } from "./entry-registry";
 
 // T7: si el contenedor del plugin se elimina y se crea uno nuevo en el MISMO
@@ -128,5 +135,97 @@ describe("#3 — body de reemplazo que preserva el contenedor", () => {
     expect(container!.querySelector("#cabt-scroll-area")).not.toBeNull();
     expect(document.querySelectorAll("#cabt-scroll-area")).toHaveLength(1);
     expect(document.getElementById("cabt-entry-revive-1")).not.toBeNull();
+  });
+});
+
+// #10: EntryRegistry.snapshot() solo transporta {id, data}; clear() descarta
+// EntryRecord.log. Sin re-aplicarlo tras mountEntry, refreshEntry encuentra la
+// entrada pero su log.snapshot() es un no-op silencioso: el Command Log pierde
+// el segundo snapshot con el DOM coloreado por chai tras un intercambio de body.
+describe("#10 — el revival conserva el Cypress.Log por entrada", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    EntryRegistry.clear();
+    teardownPluginUI();
+  });
+
+  afterEach(() => {
+    teardownPluginUI();
+    document.body.innerHTML = "";
+    EntryRegistry.clear();
+  });
+
+  it("conserva el log de la entrada revivida y permite re-snapshotear", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    const call = apiCall("revive-log-1");
+    mountEntry(call, document);
+    const log = { snapshot: vi.fn() };
+    EntryRegistry.setLog("revive-log-1", log as unknown as { snapshot: (name?: string) => unknown });
+
+    swapBody(null);
+    await flush();
+
+    expect(document.getElementById("cabt-entry-revive-log-1")).not.toBeNull();
+    // El log debe sobrevivir al clear() + re-registro del revival.
+    expect(EntryRegistry.get("revive-log-1")?.log).toBe(log);
+
+    refreshEntry("revive-log-1");
+
+    expect(log.snapshot).toHaveBeenCalledWith("assertions");
+  });
+});
+
+// hooks-placeholder: `reserveEntry()` crea div#cabt-entry-{id} en orden de llamada
+// ANTES de que la request resuelva, pero no lo registra en EntryRegistry (se
+// registra recién en mountEntry). Si el comando muere entre reserva y montaje,
+// EntryRegistry.clear() no lo conoce y el div queda huérfano en el DOM del AUT.
+// hooks.ts barre esos placeholders con el nuevo export antes del clear.
+describe("hooks — barrido de placeholders huérfanos", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    EntryRegistry.clear();
+    teardownPluginUI();
+  });
+
+  afterEach(() => {
+    teardownPluginUI();
+    document.body.innerHTML = "";
+    EntryRegistry.clear();
+  });
+
+  it("elimina los placeholders sin registro y conserva las entradas registradas", () => {
+    ensurePluginMounted(freshContainer(), document);
+    mountEntry(apiCall("registered-1"), document);
+    reserveEntry("orphan-1", document);
+    expect(document.getElementById("cabt-entry-orphan-1")).not.toBeNull();
+
+    // Orden del hook: barrido primero, clear después.
+    expect(sweepOrphanEntryPlaceholders(document)).toBe(1);
+
+    expect(document.getElementById("cabt-entry-orphan-1")).toBeNull();
+    expect(document.getElementById("cabt-entry-registered-1")).not.toBeNull();
+
+    EntryRegistry.clear();
+    expect(document.getElementById("cabt-entry-registered-1")).toBeNull();
+  });
+
+  it("sin documento explícito barre los documentos de las entradas registradas", () => {
+    ensurePluginMounted(freshContainer(), document);
+    mountEntry(apiCall("registered-2"), document);
+    reserveEntry("orphan-2", document);
+
+    expect(sweepOrphanEntryPlaceholders()).toBe(1);
+
+    expect(document.getElementById("cabt-entry-orphan-2")).toBeNull();
+    expect(document.getElementById("cabt-entry-registered-2")).not.toBeNull();
+  });
+
+  it("es un no-op cuando no hay placeholders huérfanos", () => {
+    ensurePluginMounted(freshContainer(), document);
+    mountEntry(apiCall("registered-3"), document);
+
+    expect(sweepOrphanEntryPlaceholders(document)).toBe(0);
+    expect(document.getElementById("cabt-entry-registered-3")).not.toBeNull();
   });
 });

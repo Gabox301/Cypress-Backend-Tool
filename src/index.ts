@@ -16,8 +16,11 @@ import "./support/hooks";
 import { getOrCreateContainer } from "./support/plugin-ui";
 import "./support/runtime-guards";
 
-// El orden de registro preserva el original: chai → guards → http → query → beforeEach.
-// runtime-guards corre el interceptor Chai + guards al importarse; hooks registra beforeEach.
+// Los imports estáticos se evalúan ANTES que cualquier sentencia de este módulo:
+// hooks registra su beforeEach y runtime-guards instala el interceptor Chai +
+// guards durante la evaluación del grafo de imports. Estas dos llamadas corren
+// al final y solo añaden los comandos: no existe un orden runtime
+// "chai → guards → http → query → beforeEach".
 registerHttpCommand();
 registerQueryCommand();
 

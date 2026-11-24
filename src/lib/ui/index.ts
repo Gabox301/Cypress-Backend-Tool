@@ -133,7 +133,16 @@ function reviveOrReArm(doc: Document): void {
  * montajes Svelte nuevos, de modo que el invariante de reconexión se mantiene.
  */
 function reviveInFreshContainer(doc: Document): void {
-  const payloads = EntryRegistry.snapshot(); // captura ANTES de limpiar
+  // Captura payloads + Cypress.Log por id ANTES de limpiar: snapshot() solo
+  // transporta {id, data} y clear() descarta el EntryRecord completo (con su
+  // log). Sin re-aplicar el log tras mountEntry, el refresh de la entrada
+  // revivida encontraría el registro pero su log.snapshot() sería un no-op
+  // silencioso — el Command Log perdería el snapshot con el coloreo chai (#10).
+  const payloads = EntryRegistry.snapshot().map(({ id, data }) => ({
+    id,
+    data,
+    log: EntryRegistry.get(id)?.log,
+  }));
   if (payloads.length === 0) {
     // Con un registry vacío no hay nada que revivir
     // crear un contenedor pintaría una cáscara vacía sobre la página
@@ -151,9 +160,49 @@ function reviveInFreshContainer(doc: Document): void {
   container.classList.toggle("cypress-plugin-collapsed", pluginConfig.snapshotOnly);
   doc.body.appendChild(container);
   ensurePluginMounted(container, doc); // monta el shell; re-arma el watcher
-  for (const { data } of payloads) {
+  for (const { id, data, log } of payloads) {
     mountEntry(data, doc); // un div#cabt-entry-{id} nuevo cada vez
+    if (log) EntryRegistry.setLog(id, log); // re-asocia el log del registro anterior
   }
+}
+
+const ENTRY_ELEMENT_PREFIX = "cabt-entry-";
+
+/**
+ * Elimina los div#cabt-entry-{id} que NO tienen entrada registrada en
+ * EntryRegistry — los placeholders de `reserveEntry()` cuyo comando murió antes
+ * de `mountEntry()`.
+ *
+ * `EntryRegistry` solo conoce los montajes: un placeholder reservado nunca se
+ * registra, así que `EntryRegistry.clear()` lo deja huérfano en el DOM del AUT y
+ * la UI del siguiente test hereda una fila vacía. Debe llamarse ANTES del
+ * `clear()` (así las entradas registradas, que el clear desmonta y elimina, no
+ * se confunden con huérfanos); sin `doc` explícito barre también el documento de
+ * cada entrada registrada, porque el spec-bridge y el AUT son documentos
+ * distintos.
+ *
+ * @returns Cuántos nodos huérfanos se eliminaron.
+ */
+export function sweepOrphanEntryPlaceholders(doc?: Document): number {
+  const documents = new Set<Document>();
+  if (doc) documents.add(doc);
+  for (const { id } of EntryRegistry.snapshot()) {
+    const ownerDocument = EntryRegistry.get(id)?.element.ownerDocument;
+    if (ownerDocument) documents.add(ownerDocument);
+  }
+  const orphans: HTMLElement[] = [];
+  for (const ownerDocument of documents) {
+    const container = ownerDocument.getElementById("cypress-api-plugin-container");
+    if (!container) continue;
+    for (const element of Array.from(
+      container.querySelectorAll<HTMLElement>(`[id^="${ENTRY_ELEMENT_PREFIX}"]`),
+    )) {
+      const id = element.id.slice(ENTRY_ELEMENT_PREFIX.length);
+      if (!EntryRegistry.get(id)) orphans.push(element);
+    }
+  }
+  for (const element of orphans) element.remove();
+  return orphans.length;
 }
 
 /**

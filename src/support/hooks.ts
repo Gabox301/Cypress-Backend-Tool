@@ -1,5 +1,5 @@
 import { clearApiCalls, clearDbQueries } from "$lib/stores.svelte";
-import { teardownPluginUI } from "$lib/ui";
+import { sweepOrphanEntryPlaceholders, teardownPluginUI } from "$lib/ui";
 import { EntryRegistry } from "$lib/ui/entry-registry";
 
 // ============================================
@@ -18,6 +18,13 @@ beforeEach(() => {
   // entradas cy.http()/cy.query() de cada test anterior del spec. El contenedor del
   // plugin NO se crea aquí — la primera llamada cy.http()/cy.query() del test lo
   // crea y lo monta de forma perezosa vía getOrCreateContainer.
+  // Placeholders: `reserveEntry()` crea el div#cabt-entry-{id} antes de que la
+  // request resuelva, pero no lo registra (mountEntry lo hace al montar). Si el
+  // comando muere entre reserva y montaje, EntryRegistry.clear() no lo conoce y
+  // la fila vacía sobrevive en el DOM del AUT. El barrido corre ANTES del clear:
+  // solo elimina divs sin registro, y el clear elimina después las registradas.
+  const autDocument = (cy.state("window") as Window | undefined)?.document;
+  sweepOrphanEntryPlaceholders(autDocument);
   EntryRegistry.clear();
   clearApiCalls();
   clearDbQueries();

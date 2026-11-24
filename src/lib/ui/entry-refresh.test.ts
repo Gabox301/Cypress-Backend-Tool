@@ -11,6 +11,7 @@ vi.mock("svelte", () => ({
 vi.mock("../components/EntryPanel.svelte", () => ({ default: {} }));
 
 import type { ApiCall } from "$lib/types";
+import { apiCalls, clearApiCalls } from "$lib/stores.svelte";
 import { mount, unmount } from "svelte";
 import { refreshEntry, scheduleEntryRefresh } from "./entry-refresh";
 import { EntryRegistry } from "./entry-registry";
@@ -60,6 +61,7 @@ function register(id: string, data: ApiCall): HTMLElement {
 beforeEach(() => {
   document.body.innerHTML = "";
   EntryRegistry.clear();
+  clearApiCalls();
   vi.clearAllMocks();
 });
 
@@ -136,6 +138,39 @@ describe("refreshEntry", () => {
     // Sin setLog — refresh no debe lanzar
     expect(() => refreshEntry("abc")).not.toThrow();
     expect(mount).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ===========================================================================
+// #8 — el proxy $state del store NO muta el objeto crudo del registro
+//
+// Evidencia observada (Svelte 5): el handler `set` del proxy profundo guarda el
+// valor en la fuente del proxy y NO escribe en el target crudo. Por eso una
+// mutación del interceptor sobre `apiCalls[n].expect` no llega al objeto que
+// mountEntry guardó como `entry.data`; refreshEntry DEBE leer la llamada viva
+// del store. Este test fija ese contrato para que un cambio de versión de
+// Svelte o del store no lo rompa en silencio.
+// ===========================================================================
+describe("refreshEntry — store $state vs referencia cruda (#8)", () => {
+  it("refreshEntry usa el expect mutado del proxy, no el crudo del registro", () => {
+    const call = apiCall("shared-1", { status: 200 });
+    apiCalls.push(call);
+    register("shared-1", call);
+
+    // Mutación típica del interceptor chai sobre la entrada viva del store.
+    (apiCalls[0] as ApiCall).expect = { status: 201 };
+
+    // El store ve la mutación...
+    expect((apiCalls[0] as ApiCall).expect).toEqual({ status: 201 });
+    // ...pero el target crudo (y por tanto entry.data) conserva el valor previo.
+    expect(call.expect).toEqual({ status: 200 });
+    expect((EntryRegistry.get("shared-1")!.data as ApiCall).expect).toEqual({ status: 200 });
+
+    refreshEntry("shared-1");
+
+    const mountCall = (mount as Mock).mock.calls[0];
+    expect(mountCall[1].props.data.expect).toEqual({ status: 201 });
+    expect(mountCall[1].props.data).not.toBe(call);
   });
 });
 
