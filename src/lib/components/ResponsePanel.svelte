@@ -8,7 +8,7 @@
     getSizeColor,
     getSizeGlow,
   } from '$lib/utils/format';
-  import { redactApiResponse } from '$lib/utils/redaction';
+  import { redactApiResponse, redactErrorMessage } from '$lib/utils/redaction';
   import CodeBlock from './CodeBlock.svelte';
   import Icon from './Icon.svelte';
   interface Props {
@@ -28,7 +28,9 @@
     hideCredentialsOptions = { headers: true, auth: true, body: true, query: true },
   }: Props = $props();
   let response = $derived.by(() => redactApiResponse(rawResponse, { hideCredentials, hideCredentialsOptions }));
-  let displayError = $derived(hideCredentials && error ? 'Error details are hidden' : error);
+  let displayError = $derived(
+    error ? redactErrorMessage(error, { hideCredentials, hideCredentialsOptions }) : error,
+  );
   let selectedTab = $state<'body' | 'headers' | 'cookies'>('body');
   let panelElement: HTMLDivElement;
   const expectedBody = $derived.by(() => {

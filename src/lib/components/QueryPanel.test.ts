@@ -230,3 +230,58 @@ describe("QueryPanel — invalid rows hardening (QIR-2)", () => {
     expect(screen.getByText("0 rows")).toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// #7 — el panel de error conserva el SQL (autoría del usuario) y muestra el
+// detalle del error redactado con la política existente, sin blanket-hide.
+// ---------------------------------------------------------------------------
+describe("QueryPanel — detalle de error (#7)", () => {
+  const MASKED_ALL = { headers: true, auth: true, body: true, query: true };
+
+  it("mantiene visible el SQL del usuario en el estado de error", () => {
+    const { container } = render(QueryPanel, {
+      props: makeProps({
+        query: "SELECT * FROM users WHERE id = 7",
+        error: "Connection refused",
+        hideCredentials: true,
+        hideCredentialsOptions: MASKED_ALL,
+      }),
+    });
+    expect(container.textContent).toContain("SELECT * FROM users WHERE id = 7");
+  });
+
+  it("muestra el detalle del error redactado en vez del mensaje genérico", () => {
+    const { container } = render(QueryPanel, {
+      props: makeProps({
+        query: "SELECT * FROM users",
+        error: "connect ECONNREFUSED postgres://admin:pw@db.example.test:5432/app?password=s3cret",
+        hideCredentials: true,
+        hideCredentialsOptions: MASKED_ALL,
+      }),
+    });
+
+    expect(container.textContent).not.toContain("Error details are hidden");
+    expect(container.textContent).toContain("ECONNREFUSED");
+    expect(container.textContent).toContain("db.example.test");
+    expect(container.textContent).not.toContain("s3cret");
+    expect(container.textContent).not.toContain("admin:pw@");
+    expect(container.querySelector(".error-block")).not.toBeNull();
+  });
+
+  it("muestra el error completo cuando hideCredentials es falso", () => {
+    const error = "password authentication failed for password=s3cret";
+    render(QueryPanel, { props: makeProps({ error }) });
+    expect(screen.getByText(error)).toBeInTheDocument();
+  });
+
+  it("sigue enmascarando el texto SQL cuando no hay error", () => {
+    const { container } = render(QueryPanel, {
+      props: makeProps({
+        query: "SELECT 'sql-secret' AS token",
+        hideCredentials: true,
+        hideCredentialsOptions: MASKED_ALL,
+      }),
+    });
+    expect(container.textContent).not.toContain("sql-secret");
+  });
+});

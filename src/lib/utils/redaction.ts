@@ -20,24 +20,31 @@ function redactParams(params: string): string {
 export function redactUrl(url: string, settings: CredentialRedactionSettings): string {
   if (!settings.hideCredentials) return url;
 
+  const options = settings.hideCredentialsOptions;
   let redacted = url;
-  if (settings.hideCredentialsOptions.auth) {
+  if (options.auth) {
     redacted = redacted.replace(/^([a-z][a-z\d+.-]*:\/\/)[^/?#@]*@/i, "$1***@");
   }
-
-  if (!settings.hideCredentialsOptions.query) return redacted;
 
   const hashIndex = redacted.indexOf("#");
   const hasFragment = hashIndex !== -1;
   const fragment = hasFragment ? redacted.slice(hashIndex + 1) : "";
   let base = hasFragment ? redacted.slice(0, hashIndex) : redacted;
-  const queryIndex = base.indexOf("?");
 
-  if (queryIndex !== -1) {
-    base = `${base.slice(0, queryIndex + 1)}${redactParams(base.slice(queryIndex + 1))}`;
+  if (options.query) {
+    const queryIndex = base.indexOf("?");
+    if (queryIndex !== -1) {
+      base = `${base.slice(0, queryIndex + 1)}${redactParams(base.slice(queryIndex + 1))}`;
+    }
   }
 
-  return hasFragment ? `${base}#${fragment ? REDACTED_VALUE : ""}` : base;
+  if (!hasFragment) return base;
+  // El fragment no es parte de la query: sigue a `auth`, igual que las
+  // credenciales userinfo de la URL (`auth: true` = "datos de autenticación e
+  // información de usuario en la URL"). Con `query: false` NO se filtra
+  // (`#access_token=...` es un token OAuth, no un parámetro de query), y con
+  // `auth: false` queda visible como opt-out explícito.
+  return `${base}#${options.auth && fragment ? REDACTED_VALUE : fragment}`;
 }
 
 /**
@@ -89,6 +96,28 @@ export function isSensitiveKey(key: string): boolean {
   const joined = key.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (SENSITIVE_SUBSTRINGS.some((s) => joined.includes(s))) return true;
   return tokenizeKey(key).some((t) => AUTH_TOKENS.has(t));
+}
+
+/** Token URL dentro de un mensaje libre (hasta el próximo espacio o cierre de cita). */
+const URL_IN_TEXT = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi;
+
+/** Par `clave=valor` dentro de un mensaje libre. */
+const PAIR_IN_TEXT = /([A-Za-z_][\w.-]*)=([^\s&,;]+)/g;
+
+/**
+ * Detalle de error en texto libre (R4/#7): un mensaje de driver o de red es
+ * opaco, así que no tiene sección `headers`/`auth`/`body`/`query` a la que
+ * atarse. Se aplica la política existente de forma conservadora: URLs
+ * embebidas pasan por `redactUrl` (userinfo, query y fragment según opciones) y
+ * los pares `clave=valor` con clave sensible (`isSensitiveKey`) se enmascaran.
+ * El resto del mensaje queda visible: un error sin detalle no es diagnosticable.
+ */
+export function redactErrorMessage(message: string, settings: CredentialRedactionSettings): string {
+  if (!settings.hideCredentials) return message;
+  const withUrls = message.replace(URL_IN_TEXT, (token) => redactUrl(token, settings));
+  return withUrls.replace(PAIR_IN_TEXT, (pair, key: string) =>
+    isSensitiveKey(key) ? `${key}=${REDACTED_VALUE}` : pair,
+  );
 }
 
 /**

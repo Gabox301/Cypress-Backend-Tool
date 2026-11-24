@@ -48,13 +48,19 @@ describe("ResponsePanel — failure error display (FCU-03)", () => {
     expect(container.querySelector(".error-block")).not.toBeNull();
   });
 
-  it("hides error content under hideCredentials (full-hide parity)", () => {
+  it("shows the redacted error detail instead of a blanket message", () => {
     const secret = "secret-host https://internal.example.test/db?password=s3cret";
     const { container } = render(ResponsePanel, {
       props: { response: null, error: secret, hideCredentials: true },
     });
-    expect(container.textContent).not.toContain(secret);
-    expect(screen.getByText("Error details are hidden")).toBeInTheDocument();
+    // #7: el detalle sigue siendo visible (diagnóstico) con las credenciales
+    // enmascaradas por la política existente, sin el mensaje genérico.
+    expect(container.textContent).not.toContain("Error details are hidden");
+    expect(container.textContent).not.toContain("s3cret");
+    expect(container.textContent).toContain("secret-host");
+    expect(container.textContent).toContain("internal.example.test");
+    expect(container.textContent).toContain("password=***");
+    expect(container.querySelector(".error-block")).not.toBeNull();
   });
 
   it("keeps non-error rendering unchanged", () => {
@@ -85,7 +91,7 @@ describe("EntryPanel — HTTP failure error forwarding (FCU-03)", () => {
     expect(screen.getByText("Network failure")).toBeInTheDocument();
   });
 
-  it("hides forwarded HTTP error content under hideCredentials", () => {
+  it("forwards the HTTP error detail redacted under hideCredentials", () => {
     const secret = "secret-host https://internal.example.test/db?password=s3cret";
     const { container } = render(EntryPanel, {
       props: entryBaseProps({
@@ -94,7 +100,25 @@ describe("EntryPanel — HTTP failure error forwarding (FCU-03)", () => {
         hideCredentialsOptions: { headers: true, auth: true, body: true, query: true },
       }),
     });
-    expect(container.textContent).not.toContain(secret);
-    expect(screen.getByText("Error details are hidden")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("s3cret");
+    expect(container.textContent).not.toContain("Error details are hidden");
+    expect(container.textContent).toContain("internal.example.test");
+  });
+
+  it("keeps the raw error detail when the request opts out with redact: false", () => {
+    const error = "secret-host https://internal.example.test/db?password=s3cret";
+    render(EntryPanel, {
+      props: entryBaseProps({
+        data: {
+          ...apiData,
+          request: { ...apiData.request, redact: false },
+          response: null,
+          error,
+        },
+        hideCredentials: true,
+        hideCredentialsOptions: { headers: true, auth: true, body: true, query: true },
+      }),
+    });
+    expect(screen.getByText(error)).toBeInTheDocument();
   });
 });

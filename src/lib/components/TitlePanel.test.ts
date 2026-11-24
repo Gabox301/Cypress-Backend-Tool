@@ -75,3 +75,49 @@ describe("TitlePanel — visualización de método y URL", () => {
     expect(screen.queryByText("https://api.example.com/users")).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// #3 — realm: la UI vive en el iframe del AUT, no en el realm del bundle
+//
+// El bundle del plugin corre en el contexto del runner; la UI se monta en el
+// document del AUT (iframe). El portal del tooltip debe crearse en el documento
+// del montaje (ownerDocument del panel), no en la global `document`.
+// ---------------------------------------------------------------------------
+describe("TitlePanel — portal en el realm del AUT (#3)", () => {
+  let iframe: HTMLIFrameElement | undefined;
+
+  function setupInAutFrame(url = "https://api.example.com/users") {
+    iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument;
+    const win = iframe.contentWindow;
+    if (!doc || !win) throw new Error("jsdom no creó el contexto del iframe del AUT");
+    const host = doc.createElement("div");
+    doc.body.appendChild(host);
+    // `target` es la opción de montaje de @testing-library/svelte (no `container`).
+    render(TitlePanel, { target: host, props: { method: "GET", url } });
+    return { doc, win };
+  }
+
+  afterEach(() => {
+    iframe?.remove();
+    iframe = undefined;
+  });
+
+  it("crea el portal del tooltip en el documento del montaje, no en el del bundle", () => {
+    const { doc } = setupInAutFrame();
+    expect(doc.querySelector('[data-testid="title-panel-tooltip-portal"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="title-panel-tooltip-portal"]')).toBeNull();
+  });
+
+  it("renderiza el tooltip dentro del documento del AUT", async () => {
+    const { doc } = setupInAutFrame();
+    const origin = doc.querySelector(".url-origin") as HTMLElement;
+    mockOverflow(origin, true);
+    await fireEvent.mouseEnter(origin);
+    const portal = doc.querySelector('[data-testid="title-panel-tooltip-portal"]') as HTMLElement;
+    expect(portal.querySelector(".custom-tooltip")?.textContent).toBe(
+      "https://api.example.com/users",
+    );
+  });
+});

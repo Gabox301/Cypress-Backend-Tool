@@ -50,12 +50,22 @@
     tooltip.visible = false;
   }
   let portalHost: HTMLDivElement | null = null;
+  let rootElement: HTMLDivElement | undefined = $state(undefined);
   let portalStyle = $derived(`left:${tooltip.x}px;top:${tooltip.y}px;`);
+  // La UI vive en el document del AUT (iframe) pero el bundle corre en el
+  // contexto del runner: las globales `window`/`document` pueden ser OTRO realm.
+  // El portal del tooltip se resuelve desde el elemento de montaje
+  // (ownerDocument), igual que ScrollArea, nunca desde la global `document`.
+  function autDocument(): Document | null {
+    if (rootElement?.ownerDocument) return rootElement.ownerDocument;
+    return typeof document !== 'undefined' ? document : null;
+  }
   $effect(() => {
-    if (typeof document === 'undefined') return;
-    const host = document.createElement('div');
+    const doc = autDocument();
+    if (!doc) return;
+    const host = doc.createElement('div');
     host.dataset.testid = 'title-panel-tooltip-portal';
-    document.body.appendChild(host);
+    doc.body.appendChild(host);
     portalHost = host;
     return () => {
       if (host.parentNode) host.parentNode.removeChild(host);
@@ -78,7 +88,7 @@
   });
 </script>
 
-<div class="title-panel">
+<div class="title-panel" bind:this={rootElement}>
   <span
     class="method-badge"
     style="

@@ -1,9 +1,20 @@
 import type { ApiRequest } from "$lib/types";
 import { describe, expect, it } from "vite-plus/test";
-import { isSensitiveKey, redactApiRequest, redactValue } from "./redaction";
+import {
+  isSensitiveKey,
+  redactApiRequest,
+  redactErrorMessage,
+  redactUrl,
+  redactValue,
+} from "./redaction";
 
 const SETTINGS = {
   hideCredentials: true,
+  hideCredentialsOptions: { headers: true, auth: true, body: true, query: true },
+};
+
+const NO_HIDING = {
+  hideCredentials: false,
   hideCredentialsOptions: { headers: true, auth: true, body: true, query: true },
 };
 
@@ -91,6 +102,78 @@ describe("redactValue — field-aware (AUDIT-T2)", () => {
     obj.self = obj;
     expect(() => redactValue(obj)).not.toThrow();
     expect(redactValue(obj)).toEqual({ name: "Ada", self: "***" });
+  });
+});
+
+describe("redactUrl — fragment gating (AUDIT-T2/#9)", () => {
+  const url = "https://example.test/callback?state=visible#access_token=fragment-secret";
+
+  it("masks the fragment under the default settings", () => {
+    const out = redactUrl(url, SETTINGS);
+    expect(out).not.toContain("fragment-secret");
+    expect(out).toBe("https://example.test/callback?state=***#***");
+  });
+
+  it("keeps masking the fragment when only query redaction is opted out", () => {
+    const out = redactUrl(url, {
+      hideCredentials: true,
+      hideCredentialsOptions: { headers: true, auth: true, body: true, query: false },
+    });
+    // `query: false` muestra los parámetros de la URL, pero el fragment no es
+    // query: `#access_token=...` viaja fuera de la URL y no debe filtrarse.
+    expect(out).toContain("state=visible");
+    expect(out).not.toContain("fragment-secret");
+    expect(out.endsWith("#***")).toBe(true);
+  });
+
+  it("shows the fragment only when auth redaction is opted out", () => {
+    const out = redactUrl(url, {
+      hideCredentials: true,
+      hideCredentialsOptions: { headers: true, auth: false, body: true, query: true },
+    });
+    expect(out.endsWith("#access_token=fragment-secret")).toBe(true);
+    expect(out).toContain("state=***");
+  });
+
+  it("leaves the fragment untouched when hideCredentials is false", () => {
+    expect(redactUrl(url, NO_HIDING)).toBe(url);
+  });
+});
+
+describe("redactErrorMessage — free-text detail (AUDIT-T2/#7)", () => {
+  it("keeps the diagnostic detail and masks the credentials inside it", () => {
+    const message =
+      "connect ECONNREFUSED https://admin:pw@db.example.test/app?password=s3cret after 3 retries";
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).toContain("ECONNREFUSED");
+    expect(out).toContain("db.example.test");
+    expect(out).toContain("after 3 retries");
+    expect(out).not.toContain("admin:pw@");
+    expect(out).not.toContain("s3cret");
+  });
+
+  it("masks sensitive key/value pairs outside URLs", () => {
+    const out = redactErrorMessage("authentication failed for password=s3cret", SETTINGS);
+    expect(out).toBe("authentication failed for password=***");
+  });
+
+  it("leaves non-credential details untouched", () => {
+    const message = 'relation "users" does not exist';
+    expect(redactErrorMessage(message, SETTINGS)).toBe(message);
+  });
+
+  it("returns the message verbatim when hiding is disabled", () => {
+    const message = "password=s3cret https://admin:pw@db.example.test/app";
+    expect(redactErrorMessage(message, NO_HIDING)).toBe(message);
+  });
+
+  it("masks the URL fragment of an echoed URL", () => {
+    const out = redactErrorMessage(
+      "redirect failed https://example.test/callback#access_token=fragment-secret",
+      SETTINGS,
+    );
+    expect(out).not.toContain("fragment-secret");
+    expect(out).toContain("redirect failed");
   });
 });
 

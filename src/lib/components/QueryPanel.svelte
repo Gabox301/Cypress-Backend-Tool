@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatDuration } from '$lib/utils/format';
-  import { REDACTED_VALUE, redactValue } from '$lib/utils/redaction';
+  import { REDACTED_VALUE, redactErrorMessage, redactValue } from '$lib/utils/redaction';
   interface Props {
     query: string;
     rowCount: number;
@@ -28,7 +28,9 @@
     const safeRows = Array.isArray(rows) ? rows : [];
     return hideCredentials && hideCredentialsOptions.body ? (redactValue(safeRows) as unknown[]) : safeRows;
   });
-  let displayError = $derived(hideCredentials && error ? 'Error details are hidden' : error);
+  let displayError = $derived(
+    error ? redactErrorMessage(error, { hideCredentials, hideCredentialsOptions }) : error,
+  );
   // PostgreSQL rowCount is the affected-row count; rows.length is the returned-row
   // count. They coincide for SELECT but differ for DML without RETURNING
   // (rows empty, rowCount = affected rows). The Array.isArray guard keeps
@@ -85,17 +87,20 @@
     </div>
   </div>
   <div class="content-area">
+    <div class="section">
+      <div class="section-label">Query</div>
+      <div class="code-container">
+        <!-- El SQL es autoría del usuario y es la única pista para diagnosticar
+             un fallo: en el estado de error se muestra tal cual, sin el
+             enmascarado de `query` que aplica al caso normal. -->
+        <pre class="query-text">{displayError ? query : displayQuery}</pre>
+      </div>
+    </div>
     {#if displayError}
       <div class="error-block">
         <span class="error-text">{displayError}</span>
       </div>
     {:else}
-      <div class="section">
-        <div class="section-label">Query</div>
-        <div class="code-container">
-          <pre class="query-text">{displayQuery}</pre>
-        </div>
-      </div>
       <div class="section results-section">
         <div class="section-label">Results</div>
         {#if displayRows.length > 0}

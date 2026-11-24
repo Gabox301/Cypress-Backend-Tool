@@ -45,6 +45,27 @@
     { id: 'auth', label: 'Auth' },
     { id: 'curl', label: 'cURL' },
   ] as const;
+  /** Palabra entrecomillada para shell POSIX: `'` se cierra y re-abre (`'\''`). */
+  function shellQuote(value: string): string {
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  }
+  /** `qs` serializado como query string (mismo nombre repetido no aplica: `qs` es un mapa). */
+  function queryString(qs: Record<string, string> | undefined): string {
+    if (!qs) return '';
+    return Object.entries(qs)
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+      .join('&');
+  }
+  /** El cURL debe reproducir la llamada: `qs` viaja en la URL, antes del fragment. */
+  function withQueryString(urlString: string, qs: Record<string, string> | undefined): string {
+    const params = queryString(qs);
+    if (!params) return urlString;
+    const hashIndex = urlString.indexOf('#');
+    const base = hashIndex === -1 ? urlString : urlString.slice(0, hashIndex);
+    const fragment = hashIndex === -1 ? '' : urlString.slice(hashIndex);
+    return `${base}${base.includes('?') ? '&' : '?'}${params}${fragment}`;
+  }
   let curlCommand = $derived.by(() => {
     if (!displayRequest || selectedTab !== 'curl') return '';
     const headersPart = displayRequest.headers
@@ -52,8 +73,22 @@
           .map(([k, v]) => `-H "${k}: ${v}"`)
           .join(' \\\n     ')
       : '';
-    const bodyPart = displayRequest.body ? ` \\\n     -d '${JSON.stringify(displayRequest.body)}'` : '';
-    return `curl -X ${method} "${url}"${headersPart ? ` \\\n     ${headersPart}` : ''}${bodyPart}`;
+    const authPart = displayRequest.auth
+      ? `-u ${shellQuote(`${displayRequest.auth.username}:${displayRequest.auth.password}`)}`
+      : '';
+    // Falsy pero válido (`false`, `0`, `""`) sigue siendo payload: solo
+    // `undefined`/`null` significan "sin body".
+    const body = displayRequest.body;
+    const bodyPart =
+      body === undefined || body === null
+        ? ''
+        : `-d ${shellQuote(typeof body === 'string' ? body : JSON.stringify(body))}`;
+    const tail = [headersPart, authPart, bodyPart]
+      .filter((part) => part.length > 0)
+      .map((part) => ` \\\n     ${part}`)
+      .join('');
+    const curlUrl = withQueryString(url, displayRequest.qs);
+    return `curl -X ${method} ${shellQuote(curlUrl)}${tail}`;
   });
 </script>
 

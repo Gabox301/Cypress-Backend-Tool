@@ -302,3 +302,71 @@ describe("RequestPanel — pestañas vacías y cURL", () => {
     expect(screen.getByText('"1"')).toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fidelidad del cURL generado (#6)
+//
+// El cURL debe reproducir la llamada real: `qs` viaja en la URL, `auth` en `-u`,
+// los bodies falsy pero válidos (`false`, `0`, `""`) siguen siendo payload y
+// las comillas simples del payload se escapan para no romper el comando.
+// ---------------------------------------------------------------------------
+async function renderCurl(request: ApiRequest, hideCredentials = false): Promise<string> {
+  const user = userEvent.setup();
+  const { container } = render(RequestPanel, { props: { request, hideCredentials } });
+  const tab = [...container.querySelectorAll<HTMLButtonElement>(".tab-btn")].find(
+    (button) => button.textContent?.trim() === "cURL",
+  );
+  if (!tab) throw new Error("no se encontró la pestaña cURL");
+  await user.click(tab);
+  return container.querySelector(".code-content")?.textContent ?? "";
+}
+
+describe("RequestPanel — fidelidad del cURL (#6)", () => {
+  it("anexa los query params a una URL que ya lleva query", async () => {
+    const curlText = await renderCurl(
+      makeRequest({
+        url: "https://api.example.com/users?page=1",
+        qs: { role: "admin", active: "true" },
+      }),
+    );
+    expect(curlText).toContain("https://api.example.com/users?page=1&role=admin&active=true");
+  });
+
+  it("anexa los query params a una URL sin query", async () => {
+    const curlText = await renderCurl(
+      makeRequest({ url: "https://api.example.com/users", qs: { page: "2" } }),
+    );
+    expect(curlText).toContain("https://api.example.com/users?page=2");
+  });
+
+  it("agrega -u con las credenciales de auth", async () => {
+    const curlText = await renderCurl(
+      makeRequest({ auth: { username: "admin", password: "s3cr3t" } }),
+    );
+    expect(curlText).toContain("-u 'admin:s3cr3t'");
+  });
+
+  it("conserva cuerpos falsy pero válidos", async () => {
+    // El payload se shell-quotea; un string se emite crudo (no JSON), así que
+    // el body vacío queda como `-d ''` y `false`/`0` como literales JSON.
+    const cases: Array<[unknown, string]> = [
+      [false, "-d 'false'"],
+      [0, "-d '0'"],
+      ["", "-d ''"],
+    ];
+    for (const [body, expected] of cases) {
+      const curlText = await renderCurl(makeRequest({ body }));
+      expect(curlText, `body ${JSON.stringify(body)}`).toContain(expected);
+    }
+  });
+
+  it("escapa las comillas simples del payload", async () => {
+    const curlText = await renderCurl(makeRequest({ body: { title: "O'Brien" } }));
+    expect(curlText).toContain("O'\\''Brien");
+  });
+
+  it("no agrega -d cuando el body no está definido", async () => {
+    const curlText = await renderCurl(makeRequest({ body: undefined }));
+    expect(curlText).not.toContain("-d ");
+  });
+});
