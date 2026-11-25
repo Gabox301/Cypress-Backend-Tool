@@ -195,7 +195,10 @@ function resolveNullishAssertion(
   if (expected !== undefined || actual !== undefined) return null;
   if (flags?.property === true) return null;
   const negated = flags?.negate === true;
-  const template = typeof (negated ? negatedMsg : message) === "string" ? String(negated ? negatedMsg : message) : "";
+  const template =
+    typeof (negated ? negatedMsg : message) === "string"
+      ? String(negated ? negatedMsg : message)
+      : "";
   const kind =
     flags?.null === true || /(?:^|\s)be null$/.test(template)
       ? "null"

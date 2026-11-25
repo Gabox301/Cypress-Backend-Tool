@@ -15,5 +15,4 @@ svelte.config.js
 vite.lib.config.ts
 cypress.config.ts
 cypress.config.js
-README.md
 !dist

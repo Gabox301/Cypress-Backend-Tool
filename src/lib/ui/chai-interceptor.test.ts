@@ -528,7 +528,13 @@ describe("chai-interceptor — aserciones null/undefined", () => {
   const NULL_NEG = "expected #{this} not to be null";
 
   type FakeProto = {
-    assert: (expression: boolean, message: unknown, negatedMsg: unknown, expected?: unknown, actual?: unknown) => unknown;
+    assert: (
+      expression: boolean,
+      message: unknown,
+      negatedMsg: unknown,
+      expected?: unknown,
+      actual?: unknown,
+    ) => unknown;
   };
 
   async function installFakeChai(body: unknown): Promise<{
@@ -628,10 +634,17 @@ describe("chai-interceptor — aserciones null/undefined", () => {
 
     // Chai core no setea flags.null; una variante/plugin puede hacerlo. El
     // template no contiene "to be null", así que solo el flag identifica la aserción.
-    runAssert(proto, null, "custom assertion failed", "custom negated assertion failed", {
-      negate: false,
-      null: true,
-    }, true);
+    runAssert(
+      proto,
+      null,
+      "custom assertion failed",
+      "custom negated assertion failed",
+      {
+        negate: false,
+        null: true,
+      },
+      true,
+    );
 
     vitestExpect((call.expect as Record<string, unknown> | undefined)?.body).toEqual({
       name: null,

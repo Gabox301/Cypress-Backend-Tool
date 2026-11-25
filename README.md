@@ -486,7 +486,7 @@ El log de `cy.http()` guarda un primer snapshot `'response'` tras el montaje y, 
 
 ### Las llamadas fallidas permanecen visibles
 
-Las llamadas fallidas de `cy.http()`/`cy.query()` conservan su entrada en el historial del panel (request más respuesta cuando está disponible, de lo contrario el error) mientras Cypress sigue marcando el comando como fallido. El contenido del error aplica el mismo enmascaramiento `hideCredentials` que el resto de la salida del panel. Excepción: si el task `db:query` es rechazado por el driver, se relanza el error original del driver.
+Las llamadas fallidas de `cy.http()`/`cy.query()` conservan su entrada en el historial del panel (request más respuesta cuando está disponible, de lo contrario el error) mientras Cypress sigue marcando el comando como fallido. El contenido del error aplica el mismo enmascaramiento `hideCredentials` que el resto de la salida del panel. Excepción: si el task `db:query` es rechazado, el plugin envuelve el error (`db:query rejected (postgres <código>) — connectionId …`) en vez de relanzar el original; el detalle crudo queda solo en la entrada del panel.
 
 ## Aislamiento de credenciales de base de datos
 

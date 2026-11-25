@@ -161,7 +161,10 @@ describe("#10 — el revival conserva el Cypress.Log por entrada", () => {
     const call = apiCall("revive-log-1");
     mountEntry(call, document);
     const log = { snapshot: vi.fn() };
-    EntryRegistry.setLog("revive-log-1", log as unknown as { snapshot: (name?: string) => unknown });
+    EntryRegistry.setLog(
+      "revive-log-1",
+      log as unknown as { snapshot: (name?: string) => unknown },
+    );
 
     swapBody(null);
     await flush();

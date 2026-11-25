@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **3xx resolve (`http`):** 2xx–3xx resolve the command (all 3xx used to fail); the panel REDIR label is reachable again.
+- **`db:query` envelope (`db`, `security`):** the task never rejects (the `Chainable.then` contract has no rejection overload): on error it returns `{ok:false}` and the browser throws the redacted Error itself. No SQL/secret echo in the thrown channel.
+- **Redacted AUT store (`security`):** `window.__cypress_backend_tool__` only carries redacted projections; the raw store lives in spec scope (assertions on raw values keep working).
+- **UI/panel (`ui`):** TitlePanel portal in the AUT realm; faithful cURL (qs, `-u`, falsy bodies, escaping); error shows SQL + redacted detail; fragment tied to `auth`.
+- **UI/shell (`ui`):** revive reattaches `Cypress.Log`; `beforeEach` sweeps orphan placeholders; lazy `DEBUG` without import side effect (now a function); flag-based nullish attribution; registration-order comment corrected.
+
 ## [1.5.0] - 2026-11-24
 
 ### Changed

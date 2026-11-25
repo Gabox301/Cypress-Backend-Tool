@@ -5,6 +5,16 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [Unreleased]
+
+### Fixed
+
+- **3xx resuelven (`http`):** 2xx–3xx resuelven el comando (antes todo 3xx fallaba); la etiqueta REDIR del panel vuelve alcanzable.
+- **Envelope `db:query` (`db`, `security`):** el task nunca rechaza (el contrato `Chainable.then` no tiene overload de rechazo): ante error devuelve `{ok:false}` y el browser lanza el Error redactado. Sin eco de SQL ni secretos en el canal lanzado.
+- **Store AUT redactado (`security`):** `window.__cypress_backend_tool__` solo lleva proyecciones redactadas; el store crudo vive en el scope del spec (las aserciones sobre valores crudos siguen funcionando).
+- **UI/panel (`ui`):** portal TitlePanel en el realm del AUT; cURL fiel (qs, `-u`, cuerpos falsy, escaping); error con SQL visible + detalle redactado; fragmento atado a `auth`.
+- **UI/shell (`ui`):** revive reatacha `Cypress.Log`; `beforeEach` barre placeholders huérfanos; `DEBUG` lazy sin side-effect en import (ahora es función); atribución nullish por flags de Chai; comentario de orden de registro corregido.
+
 ## [1.5.0] - 2026-11-24
 
 ### Changed
