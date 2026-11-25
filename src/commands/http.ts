@@ -1,4 +1,4 @@
-import { addApiCall, pushCapped } from "$lib/stores.svelte";
+import { addApiCall } from "$lib/stores.svelte";
 import type { ApiCall, ApiResponse } from "$lib/types";
 import { setActiveApiCall } from "$lib/ui/chai-interceptor";
 import { bodySizeBytes, newCallId, nowMs } from "$lib/utils/metrics";
@@ -13,7 +13,7 @@ import { logDebug, toErrorMessage } from "../support/debug";
 import { readPluginConfig } from "../support/plugin-config";
 import type { ApiRequestOptions } from "../support/plugin-types";
 import { showApiUi } from "../support/plugin-ui";
-import { getTestStore } from "../support/test-store";
+import { recordApiCall } from "../support/test-store";
 
 /**
  * Política de reintento (B refinada + P1, S1): solo estos fallos son transitorios.
@@ -147,6 +147,10 @@ export function registerHttpCommand(): void {
           ? { url: urlOrOptions, method: maybeOptions?.method || "GET", ...maybeOptions }
           : urlOrOptions;
       const baseRedactionSettings = readPluginConfig();
+      // isIdempotentMethod(undefined) dice "reintentable", pero el transporte deja
+      // el default (GET) a cy.request. La etiqueta del log debe mostrar el método
+      // EFECTIVO: antes imprimía `undefined` en `name` y en `message`.
+      const effectiveMethod = options.method ?? "GET";
       // Override por request (T2): `redact: false` muestra esta llamada sin
       // enmascarar en logs y paneles. La bandera es interna y no va al transporte.
       const redactionSettings =
@@ -222,7 +226,7 @@ export function registerHttpCommand(): void {
               ).retryCount = Math.max(0, attempts.length - 1);
             }
             addApiCall(call);
-            pushCapped(getTestStore().apiCalls, call);
+            recordApiCall(call);
             const logRequest = redactApiRequest(options, redactionSettings);
             const logResponse = redactApiResponse(response, redactionSettings);
             // One-policy redaction mapping for the free-text error: transport
@@ -230,9 +234,9 @@ export function registerHttpCommand(): void {
             // hideCredentials while the store keeps the raw message for assertions.
             const logError = redactionSettings.hideCredentials ? REDACTED_VALUE : errorMessage;
             const log = Cypress.log({
-              name: options.method,
+              name: effectiveMethod,
               autoEnd: false,
-              message: `${options.method} ${logRequest.url}`,
+              message: `${effectiveMethod} ${logRequest.url}`,
               snapshot: false,
               consoleProps: () => ({ request: logRequest, response: logResponse, error: logError }),
             } as Partial<Cypress.LogConfig> & { snapshot?: boolean });
@@ -268,7 +272,11 @@ export function registerHttpCommand(): void {
               };
               attempts.push(response);
 
-              const isSuccess = cyResponse.status >= 200 && cyResponse.status < 300;
+              // #1: cy.request sólo falla en 4xx/5xx, así que 3xx NO es un fallo:
+              // resuelve, se renderiza (el panel ya etiqueta REDIR) y no reintenta
+              // (isRetryableStatus sólo cubre 408/429/5xx). Antes 301/304 lanzaban
+              // con failOnStatusCode por defecto y la etiqueta REDIR era inalcanzable.
+              const isSuccess = cyResponse.status >= 200 && cyResponse.status < 400;
 
               if (isSuccess) {
                 return response as unknown as Cypress.Chainable<ApiResponse>;
@@ -392,13 +400,13 @@ export function registerHttpCommand(): void {
           ).retryCount = attempts.length - 1;
         }
         addApiCall(call);
-        pushCapped(getTestStore().apiCalls, call);
+        recordApiCall(call);
         const logRequest = redactApiRequest(options, redactionSettings);
         const logResponse = redactApiResponse(finalResponse, redactionSettings);
         const log = Cypress.log({
-          name: options.method,
+          name: effectiveMethod,
           autoEnd: false,
-          message: `${options.method} ${logRequest.url}`,
+          message: `${effectiveMethod} ${logRequest.url}`,
           snapshot: false,
           consoleProps: () => ({ request: logRequest, response: logResponse }),
         } as Partial<Cypress.LogConfig> & { snapshot?: boolean });

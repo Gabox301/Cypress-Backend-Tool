@@ -53,6 +53,7 @@ vi.mock("pg", () => {
 const loadEnvFileSpy = vi.spyOn(process, "loadEnvFile").mockImplementation(() => {});
 
 let setupDatabaseTasks: typeof import("./tasks").setupDatabaseTasks;
+let isDbQueryFailure: typeof import("./tasks").isDbQueryFailure;
 
 /** Helper para extraer los handlers de tareas del spy on */
 function getTasks(on: ReturnType<typeof vi.fn>): Record<string, unknown> {
@@ -63,6 +64,7 @@ describe("setupDatabaseTasks", () => {
   beforeAll(async () => {
     const mod = await import("./tasks");
     setupDatabaseTasks = mod.setupDatabaseTasks;
+    isDbQueryFailure = mod.isDbQueryFailure;
   });
   beforeEach(() => {
     vi.unstubAllEnvs();
@@ -331,25 +333,89 @@ describe("setupDatabaseTasks", () => {
     expect(result).toEqual({ rows: [{ val: "override" }], rowCount: 1 });
   });
 
-  it("closes the temporary client when the query fails without hiding the original error", async () => {
-    vi.stubEnv("CYPRESS_DB_HOST", "pool-host");
+  // -----------------------------------------------------------------------
+  // #5 (S3) — db:query nunca rechaza: devuelve un envelope serializable para
+  // que el browser construya el Error redactado. Un reject de la tarea en el
+  // runner real no puede entregarse a un reject handler del Chainable
+  // (`then(fn, options)` descarta el segundo argumento), así que el detalle de
+  // pg se escapaba sin envolver.
+  // -----------------------------------------------------------------------
+  it("#5: un fallo de pg devuelve envelope {ok:false, code, message} en vez de rechazar (pooled path)", async () => {
+    vi.stubEnv("CYPRESS_DB_HOST", "localhost");
+    vi.stubEnv("CYPRESS_DB_PORT", "5432");
+    vi.stubEnv("CYPRESS_DB_NAME", "test_db");
+    vi.stubEnv("CYPRESS_DB_USER", "postgres");
+    vi.stubEnv("CYPRESS_DB_PASSWORD", "");
     const on = vi.fn();
     setupDatabaseTasks(on);
-    mockClientQuery.mockRejectedValue(new Error("query failed"));
+    mockPoolQuery.mockRejectedValue(
+      Object.assign(new Error('relation "missing_table" does not exist'), { code: "42P01" }),
+    );
 
     const queryHandler = getTasks(on)["db:query"] as (
       args: Record<string, unknown>,
     ) => Promise<unknown>;
-    await expect(
-      queryHandler({
-        query: "SELECT 1",
-        host: "some-other-host",
-        port: 5432,
-        database: "test_db",
-        user: "postgres",
-        password: "override_password",
-      }),
-    ).rejects.toThrow("query failed");
+    const outcome = await queryHandler({
+      query: "SELECT * FROM missing_table",
+      host: "localhost",
+      port: 5432,
+      database: "test_db",
+      user: "postgres",
+      password: "",
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      code: "42P01",
+      message: 'relation "missing_table" does not exist',
+    });
+    expect(isDbQueryFailure(outcome)).toBe(true);
+  });
+
+  it("#5: envelope con code null cuando el error no trae SQLSTATE", async () => {
+    vi.stubEnv("CYPRESS_DB_HOST", "localhost");
+    vi.stubEnv("CYPRESS_DB_PORT", "5432");
+    vi.stubEnv("CYPRESS_DB_NAME", "test_db");
+    vi.stubEnv("CYPRESS_DB_USER", "postgres");
+    vi.stubEnv("CYPRESS_DB_PASSWORD", "");
+    const on = vi.fn();
+    setupDatabaseTasks(on);
+    mockPoolQuery.mockRejectedValue(new Error("connection refused"));
+
+    const queryHandler = getTasks(on)["db:query"] as (
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
+    const outcome = await queryHandler({
+      query: "SELECT 1",
+      host: "localhost",
+      port: 5432,
+      database: "test_db",
+      user: "postgres",
+      password: "",
+    });
+
+    expect(outcome).toEqual({ ok: false, code: null, message: "connection refused" });
+    expect(isDbQueryFailure(outcome)).toBe(true);
+  });
+
+  it("closes the temporary client on failure and returns the envelope", async () => {
+    vi.stubEnv("CYPRESS_DB_HOST", "pool-host");
+    const on = vi.fn();
+    setupDatabaseTasks(on);
+    mockClientQuery.mockRejectedValue(Object.assign(new Error("query failed"), { code: "57014" }));
+
+    const queryHandler = getTasks(on)["db:query"] as (
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
+    const outcome = await queryHandler({
+      query: "SELECT 1",
+      host: "some-other-host",
+      port: 5432,
+      database: "test_db",
+      user: "postgres",
+      password: "override_password",
+    });
+    expect(outcome).toEqual({ ok: false, code: "57014", message: "query failed" });
     expect(mockClientEnd).toHaveBeenCalledOnce();
     expect(mockPoolQuery).not.toHaveBeenCalled();
   });

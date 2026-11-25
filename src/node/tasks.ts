@@ -38,6 +38,65 @@ export interface DbTaskResult {
   rowCount: number;
 }
 
+/**
+ * #5 (S3): fallo serializable de `db:query`. La tarea NUNCA rechaza: el reject
+ * de una tarea Cypress no puede entregarse a un reject handler del Chainable
+ * (`then(fn, options)` interpreta el segundo callback como `options` y lo
+ * descarta), así que el detalle de pg se escapaba crudo y sin envolver. El
+ * envelope deja el desenlace en el valor resuelto, que el browser inspecciona.
+ *
+ * `message` es el detalle crudo para la entrada del panel; el `Error` que lanza
+ * el browser sólo lleva `code` + identificador de conexión.
+ */
+export interface DbQueryFailure {
+  ok: false;
+  /** SQLSTATE de pg (`42P01`) o `null` si el error no identifica uno. */
+  code: string | null;
+  message: string;
+}
+
+/** Desenlace de `db:query`: éxito o envelope de fallo (nunca un reject). */
+export type DbQueryOutcome = DbTaskResult | DbQueryFailure;
+
+/** `true` cuando el valor resuelto por la tarea es un envelope de fallo. */
+export function isDbQueryFailure(value: unknown): value is DbQueryFailure {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { ok?: unknown }).ok === false &&
+    typeof (value as { message?: unknown }).message === "string"
+  );
+}
+
+/** SQLSTATE de pg cuando existe; `null` cuando el error no identifica un código. */
+function pgErrorCode(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  if (typeof code === "string" && code.trim() !== "") return code.trim();
+  if (typeof code === "number" && Number.isFinite(code) && code !== 0) return String(code);
+  return null;
+}
+
+/**
+ * Proyección segura del message de pg: cruza la frontera al browser dentro del
+ * envelope y sólo se usa para la entrada del panel. Nunca lanza.
+ */
+function pgErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  try {
+    const json = JSON.stringify(err);
+    if (typeof json === "string") return json;
+  } catch {
+    // Circular, BigInt o `toJSON` hostil: cae al literal sin detalle.
+  }
+  return "unknown error";
+}
+
+/** Envelope de fallo a partir del error crudo de pg. */
+function dbQueryFailure(err: unknown): DbQueryFailure {
+  return { ok: false, code: pgErrorCode(err), message: pgErrorMessage(err) };
+}
+
 export interface DbTaskOptions {
   /** Prefijo para los nombres de tareas registradas (valor por defecto: '') */
   defaultPrefix?: string;
@@ -348,7 +407,7 @@ export function setupDatabaseTasks(
       connectionTimeoutMillis?: number;
       idleTimeoutMillis?: number;
       statement_timeoutMillis?: number;
-    }): Promise<DbTaskResult> => {
+    }): Promise<DbQueryOutcome> => {
       const defaultPort = parseInt(readEnv("PORT"), 10);
       const host = args.host || readEnv("HOST") || "localhost";
       const port = args.port || (Number.isNaN(defaultPort) ? 5432 : defaultPort);
@@ -372,58 +431,68 @@ export function setupDatabaseTasks(
           ? JSON.stringify(effectiveSsl) !== JSON.stringify(sslValue)
           : false;
 
-      if (
-        host !== poolHost ||
-        port !== poolPort ||
-        database !== poolDatabase ||
-        user !== poolUser ||
-        password !== poolPassword ||
-        sslMismatch ||
-        queryStatementTimeout !== poolStatementTimeout ||
-        // #10: un timeout por consulta distinto del Pool se ignoraba en el camino
-        // pooled; incluirlo obliga a rutear por un Client dedicado. `idleTimeoutMillis`
-        // es del Pool: el Client dedicado cierra al terminar la query, sin idle.
-        queryConnectionTimeout !== poolConnectionTimeout ||
-        queryIdleTimeout !== poolIdleTimeout
-      ) {
-        const client = new pg.Client({
-          host,
-          port,
-          database,
-          user,
-          password,
-          connectionTimeoutMillis: queryConnectionTimeout,
-          ...(queryStatementTimeout !== undefined
-            ? { statement_timeout: queryStatementTimeout }
-            : {}),
-          ...(effectiveSsl !== undefined ? { ssl: effectiveSsl as never } : {}),
-        });
-        // #7: un 'error' del Client (socket caído) sin listener tumba el proceso
-        // Node de Cypress; mismo tratamiento best-effort que el Pool.
-        client.on("error", (err: unknown) => {
-          console.error(
-            "[cypress-backend-tool] db client error (continuing):",
-            err instanceof Error ? err.message : err,
-          );
-        });
-        try {
-          await client.connect();
-          const result =
-            values !== undefined
-              ? await client.query(args.query, values)
-              : await client.query(args.query);
-          return { rows: result.rows, rowCount: result.rowCount ?? 0 };
-        } finally {
+      // #5 (S3): cualquier fallo de pg se devuelve como envelope serializable en
+      // vez de rechazar la tarea. Un reject no es capturable desde el browser
+      // (el Chainable no tiene reject handler), así que el detalle se perdía sin
+      // envolver; el envelope mantiene el panel rico y el Error redactado.
+      try {
+        if (
+          host !== poolHost ||
+          port !== poolPort ||
+          database !== poolDatabase ||
+          user !== poolUser ||
+          password !== poolPassword ||
+          sslMismatch ||
+          queryStatementTimeout !== poolStatementTimeout ||
+          // #10: un timeout por consulta distinto del Pool se ignoraba en el camino
+          // pooled; incluirlo obliga a rutear por un Client dedicado. `idleTimeoutMillis`
+          // es del Pool: el Client dedicado cierra al terminar la query, sin idle.
+          queryConnectionTimeout !== poolConnectionTimeout ||
+          queryIdleTimeout !== poolIdleTimeout
+        ) {
+          const client = new pg.Client({
+            host,
+            port,
+            database,
+            user,
+            password,
+            connectionTimeoutMillis: queryConnectionTimeout,
+            ...(queryStatementTimeout !== undefined
+              ? { statement_timeout: queryStatementTimeout }
+              : {}),
+            ...(effectiveSsl !== undefined ? { ssl: effectiveSsl as never } : {}),
+          });
+          // #7: un 'error' del Client (socket caído) sin listener tumba el proceso
+          // Node de Cypress; mismo tratamiento best-effort que el Pool.
+          client.on("error", (err: unknown) => {
+            console.error(
+              "[cypress-backend-tool] db client error (continuing):",
+              err instanceof Error ? err.message : err,
+            );
+          });
           try {
-            await client.end();
-          } catch (_e) {
-            void _e;
+            await client.connect();
+            const result =
+              values !== undefined
+                ? await client.query(args.query, values)
+                : await client.query(args.query);
+            return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+          } finally {
+            try {
+              await client.end();
+            } catch (_e) {
+              void _e;
+            }
           }
         }
+        const result =
+          values !== undefined
+            ? await pool.query(args.query, values)
+            : await pool.query(args.query);
+        return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+      } catch (err) {
+        return dbQueryFailure(err);
       }
-      const result =
-        values !== undefined ? await pool.query(args.query, values) : await pool.query(args.query);
-      return { rows: result.rows, rowCount: result.rowCount ?? 0 };
     },
   });
 

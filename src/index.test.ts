@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DbConnectionOptions } from "./support/plugin-types";
+import { getTestStore } from "./support/test-store";
 
 // ---------------------------------------------------------------------------
 // Fábricas de mocks (hoisted — disponibles antes de la importación del módulo)
@@ -81,6 +82,52 @@ vi.stubGlobal("Cypress", {
   })),
   $: vi.fn(() => ({ length: 0 })),
 });
+
+/**
+ * Doble FIEL de un Cypress Chainable (#5). `then(fn, options)` trata el segundo
+ * argumento como `options` — nunca como reject handler — y un rechazo del
+ * outcome no se entrega a ningún callback: la cadena falla. Un `Promise`
+ * nativo (doble infiel, acepta `then(ok, onReject)`) ocultaba el bug.
+ */
+function chainable<T>(outcome: Promise<T>) {
+  return {
+    // eslint-disable-next-line unicorn/no-thenable -- doble deliberado: emula el Chainable de Cypress, que es thenable por definición
+    then: (onFulfilled: (value: T) => unknown) => outcome.then(onFulfilled),
+  } as unknown as Cypress.Chainable<T>;
+}
+
+/**
+ * #5 (S3): envelope que devuelve `db:query` ante un fallo de pg — mismo contrato
+ * que src/node/tasks.ts, con el SQLSTATE preservado. Los dobles de `cy.task`
+ * resuelven esto en vez de rechazar, que es el único camino alcanzable en un
+ * runner real.
+ */
+function dbQueryFailureEnvelope(err: unknown): {
+  ok: false;
+  code: string | null;
+  message: string;
+} {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  const message = dbFailureMessage(err);
+  return {
+    ok: false,
+    code: typeof code === "string" && code.trim() !== "" ? code.trim() : null,
+    message,
+  };
+}
+
+/** Misma proyección que `pgErrorMessage` en src/node/tasks.ts (#16 incluido). */
+function dbFailureMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  try {
+    const json = JSON.stringify(err);
+    if (typeof json === "string") return json;
+  } catch {
+    // Circular/BigInt: mismo literal que el handler Node.
+  }
+  return "unknown error";
+}
 
 // ---------------------------------------------------------------------------
 // Limpia el documento entre tests
@@ -760,6 +807,101 @@ describe("HTTP failure entries (FCU-01)", () => {
     expect(entry.error).toContain("503");
   });
 
+  // -------------------------------------------------------------------------
+  // #1 — 3xx no es un fallo: cy.request sólo falla en 4xx/5xx, así que 3xx
+  // resuelve, renderiza la entrada (el panel ya tiene la etiqueta REDIR) y
+  // nunca entra al reintento (isRetryableStatus sólo cubre 408/429/5xx).
+  // -------------------------------------------------------------------------
+  it("#1: 304 se trata como éxito, renderiza la entrada y no reintenta", async () => {
+    const mockRequest = vi.fn().mockResolvedValue({
+      status: 304,
+      statusText: "Not Modified",
+      headers: { etag: '"abc"' },
+      body: "",
+      cookies: [],
+    });
+    (globalThis.cy as unknown as Record<string, unknown>).request = mockRequest;
+
+    const response = (await httpHandler()({
+      url: "https://api.example.com/cached",
+      method: "GET",
+      retry: { retries: 2, delay: 0 },
+    })) as unknown as { status: number };
+
+    expect(response.status).toBe(304);
+    // Un 3xx reintentable por status habría hecho 3 requests: sólo se hizo uno.
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(apiCallsStore).toHaveLength(1);
+    const entry = apiCallsStore[0] as Record<string, any>;
+    expect(entry.response.status).toBe(304);
+    expect(entry.error).toBeUndefined();
+    expect(cypressLogMock()).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[id^="cabt-entry-"]')).not.toBeNull();
+  });
+
+  it("#1: 301 con failOnStatusCode por defecto resuelve en vez de lanzar", async () => {
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi.fn().mockResolvedValue({
+      status: 301,
+      statusText: "Moved Permanently",
+      headers: { location: "https://api.example.com/next" },
+      body: "",
+      cookies: [],
+    });
+    const historyBefore = windowHistory().length;
+
+    const response = (await httpHandler()({
+      url: "https://api.example.com/old",
+      method: "GET",
+    })) as unknown as { status: number };
+
+    expect(response.status).toBe(301);
+    expect(apiCallsStore).toHaveLength(1);
+    expect(apiCallsStore[0] as Record<string, any>).toMatchObject({
+      response: { status: 301 },
+    });
+    expect((apiCallsStore[0] as Record<string, any>).error).toBeUndefined();
+    expect(windowHistory()).toHaveLength(historyBefore + 1);
+  });
+
+  // -------------------------------------------------------------------------
+  // isIdempotentMethod(undefined): el transporte delega el método por defecto
+  // (GET) a cy.request, así que la etiqueta del log debe decir lo mismo en vez
+  // de imprimir `undefined`.
+  // -------------------------------------------------------------------------
+  it("método por defecto: el log de éxito etiqueta GET igual que el transporte", async () => {
+    const mockRequest = vi.fn().mockResolvedValue({
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      body: { ok: true },
+      cookies: [],
+    });
+    (globalThis.cy as unknown as Record<string, unknown>).request = mockRequest;
+
+    await httpHandler()({ url: "https://api.example.com/default-method" });
+
+    const logOptions = lastLogOptions() as unknown as { name?: string; message: string };
+    expect(logOptions.name).toBe("GET");
+    expect(logOptions.message).toBe("GET https://api.example.com/default-method");
+    // El default sigue delegándose a cy.request: no se fuerza el método.
+    const transportOptions = mockRequest.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(transportOptions.method).toBeUndefined();
+  });
+
+  it("método por defecto: el log de fallo también etiqueta GET", async () => {
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi
+      .fn()
+      .mockRejectedValue(new Error("boom"));
+
+    await expect(httpHandler()({ url: "https://api.example.com/boom" })).rejects.toThrow(
+      "cy.http request failed",
+    );
+
+    const logOptions = lastLogOptions() as unknown as { name?: string; message: string };
+    expect(logOptions.name).toBe("GET");
+    expect(logOptions.message).toBe("GET https://api.example.com/boom");
+  });
+
   it("H1: cy.request rejection renders a degraded entry with null response and rethrows a redacted error", async () => {
     const transportError = new Error("getaddrinfo ENOTFOUND example.test");
     (globalThis.cy as unknown as Record<string, unknown>).request = vi
@@ -968,12 +1110,16 @@ describe("DB failure entries (FCU-02)", () => {
   function mockDbTasks(options: { queryResult?: unknown; queryError?: unknown }) {
     const task = vi.fn(
       (taskName: string, _args?: Record<string, unknown>, _options?: { log?: boolean }) => {
-        if (taskName === "db:query") {
-          return options.queryError !== undefined
-            ? Promise.reject(options.queryError)
-            : Promise.resolve(options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 });
-        }
-        return Promise.reject(new Error(`Unexpected task: ${taskName}`));
+        if (taskName !== "db:query") throw new Error(`Unexpected task: ${taskName}`);
+        // #5: el task resuelve el envelope de fallo (nunca rechaza) y el
+        // Chainable se modela fielmente: `then` de un solo callback.
+        return chainable(
+          Promise.resolve(
+            options.queryError === undefined
+              ? (options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
+              : dbQueryFailureEnvelope(options.queryError),
+          ),
+        );
       },
     );
     (globalThis.cy as unknown as Record<string, unknown>).task = task;
@@ -2107,12 +2253,15 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
 
   function mockDbTasks(options: { queryError?: unknown; queryResult?: unknown } = {}) {
     const task = vi.fn((taskName: string, _args?: Record<string, unknown>) => {
-      if (taskName === "db:query") {
-        return options.queryError === undefined
-          ? Promise.resolve(options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
-          : Promise.reject(options.queryError);
-      }
-      return Promise.reject(new Error(`Unexpected task: ${taskName}`));
+      if (taskName !== "db:query") throw new Error(`Unexpected task: ${taskName}`);
+      // #5: mismo contrato que el handler Node (envelope) bajo un Chainable fiel.
+      return chainable(
+        Promise.resolve(
+          options.queryError === undefined
+            ? (options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
+            : dbQueryFailureEnvelope(options.queryError),
+        ),
+      );
     });
     (globalThis.cy as unknown as Record<string, unknown>).task = task;
     return task;
@@ -2214,6 +2363,82 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
   // -------------------------------------------------------------------------
   // #5 — strict D2: wrap the db:query rejection, never echo the pg detail
   // -------------------------------------------------------------------------
+  // -------------------------------------------------------------------------
+  // #5 — S3: `db:query` nunca rechaza; devuelve envelope {ok:false, code,
+  // message} y el browser lanza el Error redactado él mismo. El reject handler
+  // del Chainable no existe (`then(fn, options)`), así que este test usa un
+  // doble fiel a Cypress en vez de un Promise nativo.
+  // -------------------------------------------------------------------------
+  it("#5: envelope {ok:false} bajo un Chainable fiel produce el Error redactado; el panel conserva el detalle", async () => {
+    const dbError = Object.assign(
+      new Error(
+        `duplicate key value violates unique constraint "users_email_key" ` +
+          `(email)=('leak-${ROW_CANARY}@example.test')`,
+      ),
+      { code: "23505" },
+    );
+    const task = vi.fn((taskName: string) => {
+      if (taskName !== "db:query") {
+        return chainable(Promise.reject(new Error(`Unexpected task: ${taskName}`)));
+      }
+      return chainable(
+        Promise.resolve({ ok: false as const, code: "23505", message: dbError.message }),
+      );
+    });
+    (globalThis.cy as unknown as Record<string, unknown>).task = task;
+
+    const caught = await catchQuery(`INSERT INTO users VALUES ('${SQL_CANARY}')`);
+
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).toBe(
+      "cy.query failed: db:query rejected (postgres 23505) — connectionId localhost:5432/test_db",
+    );
+    expect(message).not.toContain(ROW_CANARY);
+    expect(message).not.toContain(SQL_CANARY);
+    expect(message).not.toContain("users_email_key");
+    expect(message).not.toContain("duplicate key");
+    // S4: la entrada del panel conserva el detalle crudo del envelope.
+    expect(dbQueriesStore).toHaveLength(1);
+    const entry = dbQueriesStore[0] as Record<string, any>;
+    expect(entry.error).toContain(ROW_CANARY);
+    expect(entry.error).toContain("users_email_key");
+    expect(entry.result).toBeNull();
+  });
+
+  it("#5: el envelope se maneja igual con un doble Promise nativo (ambos desenlaces del probe)", async () => {
+    mockDbTasks({ queryError: Object.assign(new Error(`boom ${ROW_CANARY}`), { code: "42P01" }) });
+
+    const caught = await catchQuery("SELECT 1");
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe(
+      "cy.query failed: db:query rejected (postgres 42P01) — connectionId localhost:5432/test_db",
+    );
+    expect((caught as Error).message).not.toContain(ROW_CANARY);
+    expect((dbQueriesStore[0] as Record<string, any>).error).toContain(ROW_CANARY);
+  });
+
+  it("#5: cy.query no depende de un reject handler del Chainable (then de un solo callback)", async () => {
+    let receivedArgs = -1;
+    const task = vi.fn((taskName: string) => {
+      if (taskName !== "db:query") throw new Error(`Unexpected task: ${taskName}`);
+      return {
+        // eslint-disable-next-line unicorn/no-thenable -- doble deliberado: registra la aridad del `then` de Cypress
+        then: (...thenArgs: unknown[]) => {
+          receivedArgs = thenArgs.length;
+          return Promise.resolve({ rows: [{ value: 1 }], rowCount: 1 });
+        },
+      };
+    });
+    (globalThis.cy as unknown as Record<string, unknown>).task = task;
+
+    await queryHandler()("SELECT 1");
+
+    // Un segundo callback se interpretaría como `options` y se descartaría.
+    expect(receivedArgs).toBe(1);
+  });
+
   it("#5: D2 wraps a coded rejection without echoing the pg row detail; the panel keeps it", async () => {
     const dbError = Object.assign(
       new Error(
@@ -2419,5 +2644,133 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
     const entry = dbQueriesStore[0] as Record<string, any>;
     expect(typeof entry.error).toBe("string");
     expect(entry.error).toContain(ROW_CANARY);
+  });
+});
+
+// ===========================================================================
+// #4 — el objeto `window` del AUT sólo puede llevar proyecciones redactadas:
+// el store crudo sigue vivo en el ámbito del spec (aserciones de usuario sobre
+// valores crudos intactas), pero nunca se publica en la ventana de la app.
+// ===========================================================================
+describe("#4 — AUT window sólo recibe proyecciones redactadas", () => {
+  const SECRET = "CANARY_WINDOW_9a1b";
+  let apiCallsStore: unknown[];
+  let dbQueriesStore: unknown[];
+  let clearApiStore: () => void;
+  let clearDbStore: () => void;
+
+  beforeAll(async () => {
+    await import("./index");
+    const stores = await import("./lib/stores.svelte");
+    apiCallsStore = stores.apiCalls as unknown[];
+    dbQueriesStore = stores.dbQueries as unknown[];
+    clearApiStore = stores.clearApiCalls;
+    clearDbStore = stores.clearDbQueries;
+  });
+
+  beforeEach(() => {
+    clearApiStore();
+    clearDbStore();
+  });
+
+  function windowApiHistory(): unknown[] {
+    const win = window as unknown as {
+      __cypress_backend_tool__?: Record<string, { apiCalls: unknown[] }>;
+    };
+    return win.__cypress_backend_tool__?.["test-1"]?.apiCalls ?? [];
+  }
+
+  function windowDbHistory(): unknown[] {
+    const win = window as unknown as {
+      __cypress_backend_tool__?: Record<string, { dbQueries: unknown[] }>;
+    };
+    return win.__cypress_backend_tool__?.["test-1"]?.dbQueries ?? [];
+  }
+
+  it("cy.http: la ventana del AUT no expone credenciales; el store crudo del spec sí", async () => {
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi.fn().mockResolvedValue({
+      status: 200,
+      statusText: "OK",
+      headers: { authorization: `Bearer ${SECRET}` },
+      body: { token: SECRET },
+      cookies: [],
+    });
+
+    await (capturedCommands["http"] as (options: unknown) => Promise<unknown>)({
+      url: `https://api.example.test/users?token=${SECRET}`,
+      method: "POST",
+      headers: { authorization: `Bearer ${SECRET}` },
+      body: { password: SECRET },
+    });
+
+    // El objeto de la AUT sólo lleva la proyección: ningún valor crudo.
+    expect(JSON.stringify(windowApiHistory().at(-1))).not.toContain(SECRET);
+    // El store crudo del spec conserva los valores para las aserciones del usuario.
+    const raw = getTestStore().apiCalls.at(-1) as unknown as Record<string, any>;
+    expect(raw.request.body).toEqual({ password: SECRET });
+    expect(raw.request.headers).toEqual({ authorization: `Bearer ${SECRET}` });
+    expect(raw.response.body).toEqual({ token: SECRET });
+    expect(JSON.stringify(raw)).toContain(SECRET);
+    // El store reactivo del panel también es ámbito de spec (no es `window`).
+    expect(JSON.stringify(apiCallsStore.at(-1))).toContain(SECRET);
+  });
+
+  it("cy.query: la ventana del AUT no expone SQL, bind values ni filas crudas", async () => {
+    const task = vi.fn((taskName: string) => {
+      if (taskName !== "db:query") throw new Error(`Unexpected task: ${taskName}`);
+      return chainable(Promise.resolve({ rows: [{ token: SECRET }], rowCount: 1 }));
+    });
+    (globalThis.cy as unknown as Record<string, unknown>).task = task;
+
+    await (capturedCommands["query"] as (...args: unknown[]) => Promise<unknown>)(
+      `SELECT '${SECRET}'`,
+      [SECRET],
+    );
+
+    expect(JSON.stringify(windowDbHistory().at(-1))).not.toContain(SECRET);
+    expect(JSON.stringify(dbQueriesStore.at(-1))).toContain(SECRET);
+    const raw = getTestStore().dbQueries.at(-1) as unknown as Record<string, any>;
+    expect(raw.query).toBe(`SELECT '${SECRET}'`);
+    expect(raw.result).toEqual([{ token: SECRET }]);
+  });
+
+  it("el historial de fallos tampoco expone el message crudo en la ventana del AUT", async () => {
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi
+      .fn()
+      .mockRejectedValue(new Error(`connect failed for token=${SECRET}`));
+
+    await expect(
+      (capturedCommands["http"] as (options: unknown) => Promise<unknown>)({
+        url: "https://api.example.test/fail",
+        method: "GET",
+      }),
+    ).rejects.toThrow("cy.http request failed");
+
+    expect(JSON.stringify(windowApiHistory().at(-1))).not.toContain(SECRET);
+    const raw = getTestStore().apiCalls.at(-1) as unknown as Record<string, any>;
+    expect(raw.error).toContain(SECRET);
+  });
+
+  it("el opt-out `redact: false` no publica credenciales crudas en la ventana del AUT", async () => {
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi.fn().mockResolvedValue({
+      status: 200,
+      statusText: "OK",
+      headers: { authorization: `Bearer ${SECRET}` },
+      body: { token: SECRET },
+      cookies: [],
+    });
+
+    await (capturedCommands["http"] as (options: unknown) => Promise<unknown>)({
+      url: `https://api.example.test/opt-out?token=${SECRET}`,
+      method: "POST",
+      headers: { authorization: `Bearer ${SECRET}` },
+      body: { password: SECRET },
+      redact: false,
+    });
+
+    // El override cubre logs y paneles (ámbito del spec), no el global de la AUT.
+    expect(JSON.stringify(windowApiHistory().at(-1))).not.toContain(SECRET);
+    const raw = getTestStore().apiCalls.at(-1) as unknown as Record<string, any>;
+    expect(raw.request.body).toEqual({ password: SECRET });
   });
 });

@@ -1,18 +1,16 @@
-import { addDbQuery, pushCapped } from "$lib/stores.svelte";
+import { addDbQuery } from "$lib/stores.svelte";
 import type { DbQuery } from "$lib/types";
 import { newCallId, nowMs } from "$lib/utils/metrics";
 import { REDACTED_VALUE, redactValue } from "$lib/utils/redaction";
 import { reserveCallPlaceholder } from "../support/command-ui";
-import { logDebug, toErrorMessage } from "../support/debug";
+import { logDebug } from "../support/debug";
 import { readPluginConfig } from "../support/plugin-config";
-import type {
-  DbConnectionOptions,
-  DbQueryResponse,
-  DbQueryTaskThen,
-  DbTaskResult,
-} from "../support/plugin-types";
+import type { DbConnectionOptions, DbQueryResponse, DbTaskResult } from "../support/plugin-types";
+// #5 (S3): el envelope de fallo lo define el handler Node; acá sólo se importa
+// el TIPO (erased en build), nunca el módulo, que arrastra `pg`.
+import type { DbQueryFailure } from "../node/tasks";
 import { showDbQueryUi } from "../support/plugin-ui";
-import { getTestStore } from "../support/test-store";
+import { recordDbQuery } from "../support/test-store";
 
 /** Bounded del valor inválido en el Error lanzado (#6); el panel no se trunca. */
 const MAX_THROWN_RECEIVED_CHARS = 500;
@@ -33,15 +31,30 @@ function connectionOptionsHaveKeys(options: DbConnectionOptions | undefined): bo
 }
 
 /**
- * #5 (S3): código del rechazo de `db:query` para el Error envuelto. Sin código
- * útil se rotula `unknown cause`; el detalle crudo queda en el panel.
+ * #5 (S3): `db:query` NUNCA rechaza — el fallo de pg llega como envelope
+ * `{ok:false, code, message}` en el valor resuelto, porque un Chainable de
+ * Cypress no tiene reject handler (`then(fn, options)` descarta el segundo
+ * callback) y el detalle de pg se escapaba crudo. El predicado se replica acá
+ * porque importar el módulo Node arrastraría `pg` al bundle del browser.
  */
-function postgresCause(err: unknown): string {
-  const code = (err as { code?: unknown } | null | undefined)?.code;
+function isDbQueryFailure(value: unknown): value is DbQueryFailure {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { ok?: unknown }).ok === false &&
+    typeof (value as { message?: unknown }).message === "string"
+  );
+}
+
+/**
+ * #5 (S3): código del rechazo de `db:query` para el Error envuelto. El envelope
+ * normaliza el SQLSTATE a `string | null`; sin código útil se rotula
+ * `unknown cause`. El detalle crudo queda en el panel.
+ */
+function postgresCause(code: string | null | undefined): string {
   if (typeof code === "string" && code.trim() !== "") {
     return `postgres ${truncateForThrown(code.trim(), 40)}`;
   }
-  if (typeof code === "number" && Number.isFinite(code) && code !== 0) return `postgres ${code}`;
   return "unknown cause";
 }
 
@@ -106,7 +119,7 @@ export function registerQueryCommand(): void {
             database,
           };
           addDbQuery(dbCall);
-          pushCapped(getTestStore().dbQueries, dbCall);
+          recordDbQuery(dbCall);
           const logQuery =
             redactionSettings.hideCredentials && redactionSettings.hideCredentialsOptions.query
               ? REDACTED_VALUE
@@ -188,116 +201,112 @@ export function registerQueryCommand(): void {
         ...(values !== undefined ? { values } : {}),
       };
       const taskOptions = redactionSettings.hideCredentials ? { log: false } : undefined;
-      const queryTask = cy.task<DbTaskResult>(
+      const queryTask = cy.task<DbTaskResult | DbQueryFailure>(
         `${dbTaskPrefix}db:query`,
         queryArgs,
         taskOptions,
-      ) as unknown as {
-        then: DbQueryTaskThen;
-      };
-      return queryTask.then(
-        (result) => {
-          // QIR-1: fail closed on invalid db:query results (foreign, overriding,
-          // or older task handler, or a transport edge resolving undefined, null,
-          // or a rowless object). Without this guard `result.rows` below throws
-          // an orphan TypeError with no panel entry; reuse renderDbFailure so the
-          // failure stays visible like cy.http errors instead of going green.
-          const resultRows = (result as unknown as { rows?: unknown } | null | undefined)?.rows;
-          if (!result || !Array.isArray(resultRows)) {
-            const rawResult: unknown = result;
-            const received = safeReceivedProjection(rawResult);
-            // GUA-2: enriched diagnostics — the panel entry and the rethrown
-            // error carry the same evidence so H1 (stale/foreign handler or
-            // transport edge) vs H2 is decidable without re-running.
-            const taskName = `${dbTaskPrefix}db:query`;
-            const connectionId = `${host}:${port}/${database}`;
-            const queryArgKeys = Object.keys(queryArgs).join(", ");
-            const diagnostics =
-              `— connectionId: ${connectionId}, queryArgs keys: [${queryArgKeys}], ` +
-              `typeof result: ${typeof rawResult}`;
-            // S4: misma separación que en el path sync-degraded — panel rico,
-            // Error lanzado sin SQL ni bind values.
-            renderDbFailure(
-              connectionId,
-              database,
-              `invalid ${taskName} result (expected {rows,rowCount}, got ${received}) ` +
-                `${diagnostics} — for query: ${query}`,
-            );
-            // #6: el `received` del Error lanzado va acotado; el panel conserva
-            // el valor inválido completo para diagnóstico.
-            throw new Error(
-              `cy.query failed: invalid ${taskName} result (expected {rows,rowCount}, got ` +
-                `${truncateForThrown(received)}) ${diagnostics} — for query: ${REDACTED_VALUE}`,
-            );
-          }
-          const queryRows = resultRows as unknown[];
-          const dbResponse: DbQueryResponse = {
-            rows: queryRows,
-            rowCount: result.rowCount ?? queryRows.length,
-            duration: nowMs() - startTime,
-            query,
-            ...(values !== undefined ? { values } : {}),
-          };
-          const dbCall: DbQuery = {
-            id: queryId,
-            connectionId: `${host}:${port}/${database}`,
-            query,
-            result: queryRows,
-            rowCount: result.rowCount ?? queryRows.length,
-            duration: nowMs() - startTime,
-            timestamp: Date.now(),
-            database,
-          };
-          addDbQuery(dbCall);
-          pushCapped(getTestStore().dbQueries, dbCall);
-          // Misma lógica que cy.http(): el log se crea DESPUÉS de que cy.task haya
-          // resuelto, de modo que ningún snapshot interno de pase de comando del AUT
-          // previo al montaje puede inyectarse en él — el ÚNICO snapshot es el explícito
-          // 'response' tomado después de montar la entrada.
-          const logQuery =
-            redactionSettings.hideCredentials && redactionSettings.hideCredentialsOptions.query
-              ? REDACTED_VALUE
-              : query;
-          const logRows =
-            redactionSettings.hideCredentials && redactionSettings.hideCredentialsOptions.body
-              ? redactValue(queryRows)
-              : queryRows;
-          const logValues =
-            values !== undefined &&
-            redactionSettings.hideCredentials &&
-            redactionSettings.hideCredentialsOptions.query
-              ? redactValue(values)
-              : values;
-          const log = Cypress.log({
-            name: "QUERY",
-            autoEnd: false,
-            message: logQuery,
-            snapshot: false,
-            consoleProps: () => ({
-              query: logQuery,
-              values: logValues,
-              result: logRows,
-              duration: dbResponse.duration,
-              error: undefined,
-            }),
-          } as Partial<Cypress.LogConfig> & { snapshot?: boolean });
-          showDbQueryUi(dbCall, log);
-          return cy.wrap(dbResponse);
-        },
-        (err: unknown) => {
-          // D2 estricto (S3, #5): el rechazo de pg puede arrastrar detalle de
-          // fila en el message (unique violations), así que se envuelve en un
-          // Error que sólo lleva código SQLSTATE e identificador de conexión
-          // (host/port/database ya resueltos arriba). El detalle completo queda
-          // en la entrada del panel vía toErrorMessage.
+      );
+      // #5 (S3): un solo callback — el handler del task nunca rechaza, así que
+      // el fallo llega como valor (envelope) y no como rejection del Chainable.
+      return queryTask.then((result) => {
+        // El envelope se detecta ANTES del guard QIR-1: un fallo no trae `rows` y
+        // sin esto se reportaría como "invalid db:query result" filtrando el
+        // message crudo de pg dentro del `received`.
+        if (isDbQueryFailure(result)) {
           const connectionId = `${host}:${port}/${database}`;
-          renderDbFailure(connectionId, database, toErrorMessage(err));
+          renderDbFailure(connectionId, database, result.message);
           throw new Error(
-            `cy.query failed: db:query rejected (${postgresCause(err)}) ` +
+            `cy.query failed: db:query rejected (${postgresCause(result.code)}) ` +
               `— connectionId ${connectionId}`,
           );
-        },
-      );
+        }
+        // QIR-1: fail closed on invalid db:query results (foreign, overriding,
+        // or older task handler, or a transport edge resolving undefined, null,
+        // or a rowless object). Without this guard `result.rows` below throws
+        // an orphan TypeError with no panel entry; reuse renderDbFailure so the
+        // failure stays visible like cy.http errors instead of going green.
+        const resultRows = (result as unknown as { rows?: unknown } | null | undefined)?.rows;
+        if (!result || !Array.isArray(resultRows)) {
+          const rawResult: unknown = result;
+          const received = safeReceivedProjection(rawResult);
+          // GUA-2: enriched diagnostics — the panel entry and the rethrown
+          // error carry the same evidence so H1 (stale/foreign handler or
+          // transport edge) vs H2 is decidable without re-running.
+          const taskName = `${dbTaskPrefix}db:query`;
+          const connectionId = `${host}:${port}/${database}`;
+          const queryArgKeys = Object.keys(queryArgs).join(", ");
+          const diagnostics =
+            `— connectionId: ${connectionId}, queryArgs keys: [${queryArgKeys}], ` +
+            `typeof result: ${typeof rawResult}`;
+          // S4: misma separación que en el path sync-degraded — panel rico,
+          // Error lanzado sin SQL ni bind values.
+          renderDbFailure(
+            connectionId,
+            database,
+            `invalid ${taskName} result (expected {rows,rowCount}, got ${received}) ` +
+              `${diagnostics} — for query: ${query}`,
+          );
+          // #6: el `received` del Error lanzado va acotado; el panel conserva
+          // el valor inválido completo para diagnóstico.
+          throw new Error(
+            `cy.query failed: invalid ${taskName} result (expected {rows,rowCount}, got ` +
+              `${truncateForThrown(received)}) ${diagnostics} — for query: ${REDACTED_VALUE}`,
+          );
+        }
+        const queryRows = resultRows as unknown[];
+        const dbResponse: DbQueryResponse = {
+          rows: queryRows,
+          rowCount: result.rowCount ?? queryRows.length,
+          duration: nowMs() - startTime,
+          query,
+          ...(values !== undefined ? { values } : {}),
+        };
+        const dbCall: DbQuery = {
+          id: queryId,
+          connectionId: `${host}:${port}/${database}`,
+          query,
+          result: queryRows,
+          rowCount: result.rowCount ?? queryRows.length,
+          duration: nowMs() - startTime,
+          timestamp: Date.now(),
+          database,
+        };
+        addDbQuery(dbCall);
+        recordDbQuery(dbCall);
+        // Misma lógica que cy.http(): el log se crea DESPUÉS de que cy.task haya
+        // resuelto, de modo que ningún snapshot interno de pase de comando del AUT
+        // previo al montaje puede inyectarse en él — el ÚNICO snapshot es el explícito
+        // 'response' tomado después de montar la entrada.
+        const logQuery =
+          redactionSettings.hideCredentials && redactionSettings.hideCredentialsOptions.query
+            ? REDACTED_VALUE
+            : query;
+        const logRows =
+          redactionSettings.hideCredentials && redactionSettings.hideCredentialsOptions.body
+            ? redactValue(queryRows)
+            : queryRows;
+        const logValues =
+          values !== undefined &&
+          redactionSettings.hideCredentials &&
+          redactionSettings.hideCredentialsOptions.query
+            ? redactValue(values)
+            : values;
+        const log = Cypress.log({
+          name: "QUERY",
+          autoEnd: false,
+          message: logQuery,
+          snapshot: false,
+          consoleProps: () => ({
+            query: logQuery,
+            values: logValues,
+            result: logRows,
+            duration: dbResponse.duration,
+            error: undefined,
+          }),
+        } as Partial<Cypress.LogConfig> & { snapshot?: boolean });
+        showDbQueryUi(dbCall, log);
+        return cy.wrap(dbResponse);
+      });
     },
   );
 }
