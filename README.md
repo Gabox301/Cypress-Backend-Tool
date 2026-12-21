@@ -31,7 +31,7 @@ Plugin de Cypress para testing de APIs HTTP y consultas a bases de datos Postgre
 
 - **Svelte 5** con runes (`$state`, `$derived.by`, `$effect`, `$props`) — 100% runes, `svelte.config.js: { runes: true }` y `vite.config.ts` alineado. Sin `onMount`, sin `$:` ni `svelte/store` legacy.
 - **Vite+ 1.11.1** (toolchain unificado de VoidZero: `vite-plus-core` 8.4.4001 / Vite 8, Vitest 5.1.2, Oxlint, Oxfmt) + `@sveltejs/vite-plugin-svelte` 7 y `vite-plugin-dts` para build de librería (`dist/index.js` + `dist/tasks.js`).
-- **TypeScript 6** (`typescript`) único; type check con `npm run check` (`tsc --noEmit` + `tsc -p cypress/tsconfig.json --noEmit`), lint con `vp lint` y `eslint-plugin-svelte` como plugin de lint.
+- **TypeScript 6** (`typescript`) único; type check con `npm run check` (`tsc --noEmit` + `tsc -p cypress/tsconfig.json --noEmit` + `svelte-check`), lint con `vp lint` y `eslint-plugin-svelte` como plugin de lint.
 
 ## Requisitos
 

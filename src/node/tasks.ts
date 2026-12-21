@@ -482,8 +482,8 @@ export function setupDatabaseTasks(
           } finally {
             try {
               await client.end();
-            } catch (_e) {
-              void _e;
+            } catch {
+              // best-effort: un fallo cerrando el cliente no debe tapar el resultado
             }
           }
         }

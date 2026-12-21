@@ -21,7 +21,7 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 ### Changed
 
 - **Cobertura y código muerto:** thresholds de coverage (85/75/90/85) excluyendo tests/setup; envelope de fallo DB compartido; eliminados exports muertos (`DbQueryResult`, `activeTab`, `isLoading`, `createMockCypress`, `DEBUG`).
-- **Toolchain y docs:** Node >= 26 (`engines.node`), TypeScript 6 (`typescript`) único, Vite+ 1.11.1 / Vitest 5.1.2; README/JSDoc alineados con los contratos y el flujo de `Cypress.expose()`.
+- **Toolchain y docs:** Node >= 26 (`engines.node`), TypeScript 6 (`typescript`) único, Vite+ 1.11.1 / Vitest 5.1.2; `svelte-check` integrado en `npm run check` (0 errores; restan warnings de deprecación Svelte 5) y `vp check` sin warnings; README/JSDoc alineados con los contratos y el flujo de `Cypress.expose()`.
 
 ## [1.6.0] - 2026-11-24
 

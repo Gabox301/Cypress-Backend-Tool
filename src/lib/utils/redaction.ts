@@ -219,8 +219,10 @@ export function redactApiRequest<T extends ApiRequest>(
   // Override por request: `redact: false` muestra esta llamada sin enmascarar.
   // La bandera es interna del plugin y se elimina de la proyección.
   if ((request as { redact?: unknown }).redact === false) {
-    const { redact: _omit, ...rest } = request as T & { redact?: unknown };
-    void _omit;
+    // La bandera es interna: se omite la clave (delete sobre copia superficial)
+    // en vez de desestructurarla y silenciar el descarte con `void`.
+    const rest = { ...(request as T & { redact?: unknown }) };
+    delete (rest as { redact?: unknown }).redact;
     return rest as T;
   }
 
@@ -261,8 +263,10 @@ export function redactApiResponse(
     // anidados porque la respuesta final se incluye a sí misma en el array
     // (ciclo directo → recursión infinita) y no aportan nada un nivel abajo.
     attempts: response.attempts?.map((attempt) => {
-      const { attempts: _nested, ...flat } = attempt;
-      void _nested;
+      // Copia plana sin `attempts` anidados: la respuesta con `attempts` adjuntos
+      // no debe recursar al redactar un intento.
+      const flat = { ...attempt };
+      delete (flat as { attempts?: unknown }).attempts;
       return redactApiResponse(flat as ApiResponse, settings) as ApiResponse;
     }),
   };

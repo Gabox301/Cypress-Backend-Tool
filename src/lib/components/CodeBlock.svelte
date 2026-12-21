@@ -51,8 +51,8 @@
       if (m.index > lastIndex) {
         tokens.push({ text: line.slice(lastIndex, m.index) });
       }
-      tokens.push({ text: m[1], class: 'json-key' });
-      tokens.push({ text: m[2] });
+      tokens.push({ text: m[1] ?? '', class: 'json-key' });
+      tokens.push({ text: m[2] ?? '' });
       if (m[3] !== undefined) {
         const value = m[3];
         if (value === 'true' || value === 'false') tokens.push({ text: value, class: 'json-bool' });
