@@ -67,6 +67,12 @@ function resetStores(): void {
   dbConnectionsGlobal.length = 0;
 }
 
+function at<T>(list: readonly T[], index: number): T {
+  const item = list[index];
+  if (item === undefined) throw new Error(`Expected item at index ${index}`);
+  return item;
+}
+
 describe("addApiCall", () => {
   beforeEach(() => resetStores());
 
@@ -74,7 +80,7 @@ describe("addApiCall", () => {
     const call = makeApiCall();
     addApiCall(call);
     expect(apiCalls).toHaveLength(1);
-    expect(apiCalls[0].id).toBe("call-1");
+    expect(at(apiCalls, 0).id).toBe("call-1");
   });
 
   it("mantiene el orden de inserción con múltiples llamadas", () => {
@@ -85,9 +91,9 @@ describe("addApiCall", () => {
     addApiCall(call2);
     addApiCall(call3);
     expect(apiCalls).toHaveLength(3);
-    expect(apiCalls[0].id).toBe("first");
-    expect(apiCalls[1].id).toBe("second");
-    expect(apiCalls[2].id).toBe("third");
+    expect(at(apiCalls, 0).id).toBe("first");
+    expect(at(apiCalls, 1).id).toBe("second");
+    expect(at(apiCalls, 2).id).toBe("third");
   });
 
   it("almacena el objeto ApiCall completo", () => {
@@ -105,9 +111,9 @@ describe("addApiCall", () => {
       timestamp: 1700000000000,
     });
     addApiCall(call);
-    expect(apiCalls[0].request.url).toBe("/api/users");
-    expect(apiCalls[0].request.method).toBe("POST");
-    expect(apiCalls[0].response?.status).toBe(201);
+    expect(at(apiCalls, 0).request.url).toBe("/api/users");
+    expect(at(apiCalls, 0).request.method).toBe("POST");
+    expect(at(apiCalls, 0).response?.status).toBe(201);
   });
 });
 
@@ -118,7 +124,7 @@ describe("addDbQuery", () => {
     const query = makeDbQuery();
     addDbQuery(query);
     expect(dbQueries).toHaveLength(1);
-    expect(dbQueries[0].id).toBe("q-1");
+    expect(at(dbQueries, 0).id).toBe("q-1");
   });
 
   it("almacena correctamente todos los campos de DbQuery", () => {
@@ -134,17 +140,17 @@ describe("addDbQuery", () => {
       timestamp: 1700000000000,
     });
     addDbQuery(query);
-    expect(dbQueries[0].connectionId).toBe("pg-main");
-    expect(dbQueries[0].query).toContain("SELECT * FROM users");
-    expect(dbQueries[0].result).toHaveLength(2);
-    expect(dbQueries[0].duration).toBe(23);
+    expect(at(dbQueries, 0).connectionId).toBe("pg-main");
+    expect(at(dbQueries, 0).query).toContain("SELECT * FROM users");
+    expect(at(dbQueries, 0).result).toHaveLength(2);
+    expect(at(dbQueries, 0).duration).toBe(23);
   });
 
   it("mantiene el orden con múltiples inserciones", () => {
     addDbQuery(makeDbQuery({ id: "a", timestamp: 1 }));
     addDbQuery(makeDbQuery({ id: "b", timestamp: 2 }));
-    expect(dbQueries[0].id).toBe("a");
-    expect(dbQueries[1].id).toBe("b");
+    expect(at(dbQueries, 0).id).toBe("a");
+    expect(at(dbQueries, 1).id).toBe("b");
   });
 });
 
@@ -165,7 +171,7 @@ describe("removeDbConnection", () => {
     expect(dbConnectionsGlobal).toHaveLength(1);
     removeDbConnection("nonexistent");
     expect(dbConnectionsGlobal).toHaveLength(1);
-    expect(dbConnectionsGlobal[0].id).toBe("keep");
+    expect(at(dbConnectionsGlobal, 0).id).toBe("keep");
   });
 
   it("elimina la conexión correcta cuando existen varias", () => {
@@ -186,11 +192,11 @@ describe("updateDbConnection", () => {
     const conn = makeDbConnection({ id: "upd", name: "Old Name", host: "old-host" });
     addDbConnection(conn);
     updateDbConnection("upd", { name: "New Name", port: 9999 });
-    expect(dbConnectionsGlobal[0].name).toBe("New Name");
-    expect(dbConnectionsGlobal[0].port).toBe(9999);
+    expect(at(dbConnectionsGlobal, 0).name).toBe("New Name");
+    expect(at(dbConnectionsGlobal, 0).port).toBe(9999);
     // Los campos sin cambios permanecen
-    expect(dbConnectionsGlobal[0].host).toBe("old-host");
-    expect(dbConnectionsGlobal[0].database).toBe("test_db");
+    expect(at(dbConnectionsGlobal, 0).host).toBe("old-host");
+    expect(at(dbConnectionsGlobal, 0).database).toBe("test_db");
   });
 
   it("es un no-op cuando el id no existe", () => {
@@ -198,7 +204,7 @@ describe("updateDbConnection", () => {
     addDbConnection(conn);
     updateDbConnection("ghost", { name: "Ghost" });
     expect(dbConnectionsGlobal).toHaveLength(1);
-    expect(dbConnectionsGlobal[0].name).toBe("Test DB");
+    expect(at(dbConnectionsGlobal, 0).name).toBe("Test DB");
   });
 });
 
@@ -267,7 +273,7 @@ describe("limpieza de ambos — arreglos independientes", () => {
     expect(apiCalls).toHaveLength(0);
     // dbQueries intacto tras clearApiCalls
     expect(dbQueries).toHaveLength(1);
-    expect(dbQueries[0].id).toBe("db-1");
+    expect(at(dbQueries, 0).id).toBe("db-1");
     clearDbQueries();
     expect(dbQueries).toHaveLength(0);
   });
@@ -282,14 +288,14 @@ describe("stores — cota de entradas (PH3-T5)", () => {
   it("addApiCall evicta las más viejas pasado el máximo", () => {
     for (let i = 0; i < MAX_STORE_ENTRIES + 5; i++) addApiCall(makeApiCall({ id: `call-${i}` }));
     expect(apiCalls).toHaveLength(MAX_STORE_ENTRIES);
-    expect(apiCalls[0].id).toBe("call-5");
-    expect(apiCalls[MAX_STORE_ENTRIES - 1].id).toBe(`call-${MAX_STORE_ENTRIES + 4}`);
+    expect(at(apiCalls, 0).id).toBe("call-5");
+    expect(at(apiCalls, MAX_STORE_ENTRIES - 1).id).toBe(`call-${MAX_STORE_ENTRIES + 4}`);
   });
 
   it("addDbQuery evicta igual", () => {
     for (let i = 0; i < MAX_STORE_ENTRIES + 3; i++) addDbQuery(makeDbQuery({ id: `q-${i}` }));
     expect(dbQueries).toHaveLength(MAX_STORE_ENTRIES);
-    expect(dbQueries[0].id).toBe("q-3");
+    expect(at(dbQueries, 0).id).toBe("q-3");
   });
 
   it("pushCapped conserva las más nuevas en arreglos planos", () => {

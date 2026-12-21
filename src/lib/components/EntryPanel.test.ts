@@ -149,7 +149,9 @@ describe("EntryPanel — con datos ApiCall", () => {
     });
 
     expect(container.textContent).not.toContain("response-body-secret");
-    void fireEvent.click(screen.getAllByText("Headers")[1]);
+    const responseHeadersTab = screen.getAllByText("Headers")[1];
+    if (!responseHeadersTab) throw new Error("Expected response Headers tab");
+    void fireEvent.click(responseHeadersTab);
     expect(container.textContent).not.toContain("response-header-secret");
     void fireEvent.click(screen.getByText("Cookies"));
     expect(container.textContent).not.toContain("response-cookie-secret");

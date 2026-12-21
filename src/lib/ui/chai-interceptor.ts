@@ -125,12 +125,15 @@ export function setDeepValue(obj: Record<string, unknown>, path: string[], value
   let curr = obj;
   for (let i = 0; i < path.length - 1; i++) {
     const segment = path[i];
+    if (segment === undefined) continue;
     if (!(segment in curr) || typeof curr[segment] !== "object" || curr[segment] === null) {
       curr[segment] = {};
     }
     curr = curr[segment] as Record<string, unknown>;
   }
-  curr[path[path.length - 1]] = value;
+  const last = path[path.length - 1];
+  if (last === undefined) return;
+  curr[last] = value;
 }
 
 /**

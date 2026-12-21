@@ -32,6 +32,12 @@ function mockData(id: string): ApiCall {
   } as ApiCall;
 }
 
+function at<T>(list: readonly T[], index: number): T {
+  const item = list[index];
+  if (item === undefined) throw new Error(`Expected item at index ${index}`);
+  return item;
+}
+
 beforeEach(() => {
   document.body.innerHTML = "";
   EntryRegistry.clear();
@@ -237,13 +243,13 @@ describe("snapshot", () => {
     // El orden de inserción se preserva
     expect(snap.map((e) => e.id)).toEqual(["snap-a", "snap-b", "snap-c"]);
     // Mismas referencias de datos — el payload capturado por entrada
-    expect(snap[0].data).toBe(dataA);
-    expect(snap[1].data).toBe(dataB);
-    expect(snap[2].data).toBe(dataC);
+    expect(at(snap, 0).data).toBe(dataA);
+    expect(at(snap, 1).data).toBe(dataB);
+    expect(at(snap, 2).data).toBe(dataC);
     // SIN referencias a elementos/componentes — solo claves id + data (D4: nunca reutilizar refs)
-    expect(Object.keys(snap[0]).sort()).toEqual(["data", "id"]);
-    expect("element" in snap[0]).toBe(false);
-    expect("component" in snap[0]).toBe(false);
+    expect(Object.keys(at(snap, 0)).sort()).toEqual(["data", "id"]);
+    expect("element" in at(snap, 0)).toBe(false);
+    expect("component" in at(snap, 0)).toBe(false);
   });
 
   it("retorna un arreglo vacío cuando nada está registrado", () => {
@@ -263,6 +269,6 @@ describe("snapshot", () => {
     EntryRegistry.clear();
     expect(EntryRegistry.size()).toBe(0);
     // El payload capturado sigue describiendo la entrada (usable para el revival)
-    expect(snap[0]).toEqual({ id: "snap-independent", data: dataA });
+    expect(at(snap, 0)).toEqual({ id: "snap-independent", data: dataA });
   });
 });

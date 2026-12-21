@@ -116,6 +116,7 @@ describe("mountEntry — ApiCall", () => {
     mountEntry(call);
     expect(mount).toHaveBeenCalledTimes(1);
     const mountCall = (mount as Mock).mock.calls[0];
+    if (!mountCall) throw new Error("Expected mount to be called");
     // Primer argumento: Componente (EntryPanel)
     // Segundo argumento: opciones con target y props
     expect(mountCall[1]).toHaveProperty("target");
@@ -155,6 +156,7 @@ describe("mountEntry — DbQuery", () => {
     const q = dbQuery({ id: "db-props" });
     mountEntry(q);
     const mountCall = (mount as Mock).mock.calls[0];
+    if (!mountCall) throw new Error("Expected mount to be called");
     expect(mountCall[1].props.data).toBe(q);
   });
 });

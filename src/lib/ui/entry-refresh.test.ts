@@ -81,6 +81,7 @@ describe("refreshEntry", () => {
     // 2. Monta un EntryPanel nuevo en el mismo div
     expect(mount).toHaveBeenCalledTimes(1);
     const mountCall = (mount as Mock).mock.calls[0];
+    if (!mountCall) throw new Error("Expected mount to be called");
     expect(mountCall[1].target.id).toBe("cabt-entry-abc");
     expect(mountCall[1].props.data).toBe(call); // misma referencia (ya mutada)
     // 3. El elemento persiste (no se recrea) — snapshots de Cypress siguen estables
@@ -169,6 +170,7 @@ describe("refreshEntry — store $state vs referencia cruda (#8)", () => {
     refreshEntry("shared-1");
 
     const mountCall = (mount as Mock).mock.calls[0];
+    if (!mountCall) throw new Error("Expected mount to be called");
     expect(mountCall[1].props.data.expect).toEqual({ status: 201 });
     expect(mountCall[1].props.data).not.toBe(call);
   });
@@ -194,6 +196,7 @@ describe("scheduleEntryRefresh", () => {
     expect(mount).toHaveBeenCalledTimes(1);
     // La data re-montada es la MISMA referencia con el expect ya mutado
     const mountCall = (mount as Mock).mock.calls[0];
+    if (!mountCall) throw new Error("Expected mount to be called");
     expect(mountCall[1].props.data).toBe(call);
     expect(mountCall[1].props.data.expect).toEqual({ status: 201 });
   });

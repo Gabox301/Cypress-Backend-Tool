@@ -9,6 +9,12 @@ import {
   setupChaiExpectInterceptor,
 } from "./chai-interceptor";
 
+function at<T>(list: readonly T[], index: number): T {
+  const item = list[index];
+  if (item === undefined) throw new Error(`Expected item at index ${index}`);
+  return item;
+}
+
 // Mock de entry-refresh para aislar el cableado del schedule del refresh real
 const entryRefreshMocks = vi.hoisted(() => ({
   scheduleEntryRefresh: vi.fn(),
@@ -67,7 +73,7 @@ describe("chai-interceptor — recordAssertionOnApiCall", () => {
 
     recordAssertionOnApiCall(200, 200, 200);
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.status).toBe(200);
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.status).toBe(200);
   });
 
   it("no registra status desde una aserción fallida (expected ≠ actual)", () => {
@@ -90,7 +96,7 @@ describe("chai-interceptor — recordAssertionOnApiCall", () => {
     // expected ≠ actual no es evidencia de nada y no debe pintar pills.
     recordAssertionOnApiCall(200, 201, 200, { passed: false });
 
-    vitestExpect(apiCalls[0].expect).toBeUndefined();
+    vitestExpect(at(apiCalls, 0).expect).toBeUndefined();
   });
 
   it("registra aserciones de propiedades en response.body", () => {
@@ -112,7 +118,7 @@ describe("chai-interceptor — recordAssertionOnApiCall", () => {
     // expect(response.body.name).to.eq('Alice') -> target = 'Alice', expected = 'Alice'
     recordAssertionOnApiCall("Alice", "Alice", "Alice");
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.body).toEqual({
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({
       name: "Alice",
     });
   });
@@ -180,7 +186,7 @@ describe("chai-interceptor — ACM-01 aserciones de cookies", () => {
 
   it("registra la aserción sobre el objeto cookies completo como mapa nombre→valor", () => {
     pushCallWithCookies();
-    const cookies = apiCalls[0].response?.cookies;
+    const cookies = at(apiCalls, 0).response?.cookies;
     vitestExpect(cookies).toBeDefined();
     if (!cookies) return;
 
@@ -194,7 +200,7 @@ describe("chai-interceptor — ACM-01 aserciones de cookies", () => {
       cookies,
     );
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.cookies).toEqual({
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.cookies).toEqual({
       session: "abc-cookie-secret",
       theme: "dark-cookie-value",
     });
@@ -206,14 +212,14 @@ describe("chai-interceptor — ACM-01 aserciones de cookies", () => {
     // expect(response.cookies[0].value).to.eq('abc-cookie-secret')
     recordAssertionOnApiCall("abc-cookie-secret", "abc-cookie-secret", "abc-cookie-secret");
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.cookies).toEqual({
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.cookies).toEqual({
       session: "abc-cookie-secret",
     });
   });
 
   it("registra el estilo .property() sobre response.cookies", () => {
     pushCallWithCookies();
-    const cookies = apiCalls[0].response?.cookies;
+    const cookies = at(apiCalls, 0).response?.cookies;
     vitestExpect(cookies).toBeDefined();
     if (!cookies) return;
 
@@ -247,7 +253,7 @@ describe("chai-interceptor — ACM-01 aserciones de cookies", () => {
       delete (globalThis as Record<string, unknown>).chai;
     }
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.cookies).toEqual({
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.cookies).toEqual({
       session: "abc-cookie-secret",
     });
   });
@@ -259,7 +265,7 @@ describe("chai-interceptor — ACM-01 aserciones de cookies", () => {
     recordAssertionOnApiCall("Alice", "Alice", "Alice");
     recordAssertionOnApiCall("application/json", "application/json", "application/json");
 
-    vitestExpect(apiCalls[0].expect).toEqual({
+    vitestExpect(at(apiCalls, 0).expect).toEqual({
       status: 200,
       body: { name: "Alice" },
       headers: { "content-type": "application/json" },
@@ -291,8 +297,8 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
 
     recordAssertionOnApiCall(200, 200, 200);
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.status).toBe(200);
-    vitestExpect(apiCalls[1].expect).toBeUndefined();
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.status).toBe(200);
+    vitestExpect(at(apiCalls, 1).expect).toBeUndefined();
   });
 
   it("sin activa, un alias de llamada vieja colorea la vieja", () => {
@@ -302,8 +308,8 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
     // cy.get('@a').then(r => expect(r.body.name).to.eq('Ada'))
     recordAssertionOnApiCall("Ada", "Ada", "Ada");
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.body).toEqual({ name: "Ada" });
-    vitestExpect(apiCalls[1].expect).toBeUndefined();
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({ name: "Ada" });
+    vitestExpect(at(apiCalls, 1).expect).toBeUndefined();
   });
 
   it("valor compartido por varias va a la más reciente", () => {
@@ -312,8 +318,8 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
 
     recordAssertionOnApiCall("x", "x", "x");
 
-    vitestExpect(apiCalls[0].expect).toBeUndefined();
-    vitestExpect((apiCalls[1].expect as Record<string, unknown>)?.body).toEqual({ tag: "x" });
+    vitestExpect(at(apiCalls, 0).expect).toBeUndefined();
+    vitestExpect((at(apiCalls, 1).expect as Record<string, unknown>)?.body).toEqual({ tag: "x" });
   });
 
   it("status compartido va a la más reciente, igual que antes", () => {
@@ -322,8 +328,8 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
 
     recordAssertionOnApiCall(200, 200, 200);
 
-    vitestExpect(apiCalls[0].expect).toBeUndefined();
-    vitestExpect((apiCalls[1].expect as Record<string, unknown>)?.status).toBe(200);
+    vitestExpect(at(apiCalls, 0).expect).toBeUndefined();
+    vitestExpect((at(apiCalls, 1).expect as Record<string, unknown>)?.status).toBe(200);
   });
 
   it("activa inexistente cae a la búsqueda normal", () => {
@@ -333,7 +339,7 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
 
     recordAssertionOnApiCall("Bob", "Bob", "Bob");
 
-    vitestExpect((apiCalls[1].expect as Record<string, unknown>)?.body).toEqual({ name: "Bob" });
+    vitestExpect((at(apiCalls, 1).expect as Record<string, unknown>)?.body).toEqual({ name: "Bob" });
   });
 
   it("programa el refresh para la atribuida, no para la última", () => {
@@ -389,7 +395,7 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
     // expect(response.status).to.not.eq(404) — status real 200 => pasa, expr false
     recordAssertionOnApiCall(200, 404, 200, { flags: { negate: true }, passed: false });
 
-    vitestExpect(apiCalls[0].expect).toEqual({ status: 200 });
+    vitestExpect(at(apiCalls, 0).expect).toEqual({ status: 200 });
   });
 
   it("ruta 1 (status): un to.not.eq fallido no pinta nada", () => {
@@ -398,7 +404,7 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
     // expect(response.status).to.not.eq(200) — falla porque el status ES 200
     recordAssertionOnApiCall(200, 200, 200, { flags: { negate: true }, passed: true });
 
-    vitestExpect(apiCalls[0].expect).toBeUndefined();
+    vitestExpect(at(apiCalls, 0).expect).toBeUndefined();
   });
 
   it("ruta 5 (campo de body) negada registra el valor observado", () => {
@@ -410,7 +416,7 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
       passed: false,
     });
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.body).toEqual({ name: "Alice" });
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({ name: "Alice" });
   });
 
   it("ruta 6 (header) negada registra el valor observado", () => {
@@ -422,7 +428,7 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
       passed: false,
     });
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.headers).toEqual({
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.headers).toEqual({
       "content-type": "application/json",
     });
   });
@@ -436,7 +442,7 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
       passed: false,
     });
 
-    vitestExpect((apiCalls[0].expect as Record<string, unknown>)?.cookies).toEqual({
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.cookies).toEqual({
       session: "abc-cookie-secret",
     });
   });
@@ -504,7 +510,7 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
 
       run(call);
 
-      vitestExpect(apiCalls[0].expect).toBeUndefined();
+      vitestExpect(at(apiCalls, 0).expect).toBeUndefined();
     });
   }
 });

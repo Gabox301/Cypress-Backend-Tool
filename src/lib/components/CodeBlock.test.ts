@@ -164,13 +164,19 @@ describe("CodeBlock — coloreado JSON", () => {
     const nullishLines = document.querySelectorAll(".line-nullish");
 
     expect(matchLines.length).toBe(1);
-    expect(matchLines[0].textContent).toContain('"name": "Leanne Graham"');
+    const matchLine = matchLines[0];
+    if (!matchLine) throw new Error("Expected a matching line");
+    expect(matchLine.textContent).toContain('"name": "Leanne Graham"');
 
     expect(mismatchLines.length).toBe(1);
-    expect(mismatchLines[0].textContent).toContain('"username": "Bret"');
+    const mismatchLine = mismatchLines[0];
+    if (!mismatchLine) throw new Error("Expected a mismatching line");
+    expect(mismatchLine.textContent).toContain('"username": "Bret"');
 
     expect(nullishLines.length).toBe(1);
-    expect(nullishLines[0].textContent).toContain('"email": null');
+    const nullishLine = nullishLines[0];
+    if (!nullishLine) throw new Error("Expected a nullish line");
+    expect(nullishLine.textContent).toContain('"email": null');
 
     // Insignias en la cabecera
     expect(screen.getByText("✓ 1 match")).toBeInTheDocument();

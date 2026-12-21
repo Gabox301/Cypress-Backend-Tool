@@ -184,6 +184,7 @@ export function computeJsonLineStatuses(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (line === undefined) continue;
     const trimmed = line.trim();
     if (!trimmed || trimmed === "{" || trimmed === "[") {
       if (trimmed === "{") {
@@ -194,16 +195,20 @@ export function computeJsonLineStatuses(
       continue;
     }
 
-    const indent = line.match(/^(\s*)/)?.[1].length || 0;
+    const indent = line.match(/^(\s*)/)?.[1]?.length ?? 0;
     const depth = Math.floor(indent / indentUnit);
 
     // Ajustar stack al nivel de profundidad actual
-    while (stack.length > 0 && stack[stack.length - 1].depth >= depth) {
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (top === undefined || top.depth < depth) break;
       const popped = stack.pop();
+      const parent = stack[stack.length - 1];
       // Si cerramos un elemento dentro de un array contenedor, incrementar el índice del array
-      if (stack.length > 0 && stack[stack.length - 1].isArray && popped && !popped.isArray) {
-        if (stack[stack.length - 1].index !== undefined) {
-          stack[stack.length - 1].index!++;
+      if (parent && parent.isArray && popped && !popped.isArray) {
+        const parentIndex = parent.index;
+        if (parentIndex !== undefined) {
+          parent.index = parentIndex + 1;
         }
       }
     }
@@ -217,7 +222,9 @@ export function computeJsonLineStatuses(
     const keyMatch = line.match(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*(.*)$/);
     if (keyMatch) {
       const key = keyMatch[1];
-      const rest = keyMatch[2].trim();
+      const rawRest = keyMatch[2];
+      if (key === undefined || rawRest === undefined) continue;
+      const rest = rawRest.trim();
 
       const currentPath: (string | number)[] = [];
       for (const item of stack) {
@@ -278,8 +285,8 @@ export function computeJsonLineStatuses(
     }
 
     // Elementos de array escalar (sin clave): e.g. "valor", 123, true
-    if (stack.length > 0 && stack[stack.length - 1].isArray) {
-      const arrItem = stack[stack.length - 1];
+    const arrItem = stack[stack.length - 1];
+    if (arrItem?.isArray) {
       const currentIndex = arrItem.index ?? 0;
 
       const currentPath: (string | number)[] = [];
