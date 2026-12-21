@@ -1,4 +1,8 @@
-describe("cy.http — diagnóstico de reintentos (B refinada)", () => {
+// S17: spec live (httpbin/jsonplaceholder). Opt-in con `E2E_LIVE=1`.
+export {};
+const describeLive = Cypress.expose("e2eLive") === true ? describe : describe.skip;
+
+describeLive("cy.http — diagnóstico de reintentos (B refinada)", () => {
   it("retry: 429 con failOnStatusCode:false reintenta y resuelve con la respuesta final", () => {
     cy.http({
       url: "https://httpbin.org/status/429",

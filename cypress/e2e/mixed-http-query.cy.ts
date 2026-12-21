@@ -2,7 +2,9 @@
  * Mixto cy.http + cy.query — diseño
  * =================================================
  * Verifica que paneles mixtos (HTTP + BD) se organicen correctamente sin solaparse
- * y de forma responsive. Requiere .env con CYPRESS_DB_* apuntando a cualquier Postgres.
+ * y de forma responsive. Opt-in: requiere `E2E_LIVE=1`, red pública y un Postgres
+ * accesible configurado en Node (prefijos CYPRESS_DB_ o DB_); sin endpoint se skippea.
+ * Las credenciales nunca se leen en el browser vía `cy.env()`.
  * Tablas pobladas (semilla de ejemplo):
  * users (5 filas) y posts (5 filas).
  *
@@ -21,8 +23,29 @@
  *   QueryPanel min-height clamp, scroll-area gap 12px). Mezclar llamadas debe apilarse
  *   verticalmente sin solapamiento y mantenerse responsive (mobile 375px).
  */
+export {};
 
-describe("cypress-backend-tool - Diseño mixto cy.http + cy.query", () => {
+const LIVE_E2E = Cypress.expose("e2eLive") === true;
+
+function exposedDbOverrides(): { host?: string; port?: number; database?: string } {
+  const host = Cypress.expose("dbHost") as unknown;
+  const port = Cypress.expose("dbPort") as unknown;
+  const database = Cypress.expose("dbDatabase") as unknown;
+  const parsedPort = Number.parseInt(
+    typeof port === "string" || typeof port === "number" ? String(port) : "",
+    10,
+  );
+  return {
+    ...(typeof host === "string" && host.trim() !== "" ? { host } : {}),
+    ...(Number.isFinite(parsedPort) ? { port: parsedPort } : {}),
+    ...(typeof database === "string" && database.trim() !== "" ? { database } : {}),
+  };
+}
+
+const DB_CONFIGURED = Object.keys(exposedDbOverrides()).length > 0;
+const describeDb = LIVE_E2E && DB_CONFIGURED ? describe : describe.skip;
+
+describeDb("cypress-backend-tool - Diseño mixto cy.http + cy.query", () => {
   it("UI-RENDER-05 & UI-RENDER-06 & UI-RENDER-07 / UI-MOUNT-11: renderiza paneles http y query sin solapamiento y de forma responsive con badges", () => {
     // 1) HTTP — endpoint público (siempre funciona)
     cy.http({
@@ -89,18 +112,18 @@ describe("cypress-backend-tool - Diseño mixto cy.http + cy.query", () => {
         const els = [...($els as unknown as HTMLElement[])];
         expect(els).to.have.length(3);
         const rects = els.map((el) => el.getBoundingClientRect());
+        const r0 = rects[0];
+        const r1 = rects[1];
+        const r2 = rects[2];
+        if (!r0 || !r1 || !r2) {
+          throw new Error("se esperaban 3 entradas con geometría para verificar el apilado");
+        }
         // Tops crecientes
-        expect(rects[1].top).to.be.greaterThan(rects[0].top);
-        expect(rects[2].top).to.be.greaterThan(rects[1].top);
+        expect(r1.top).to.be.greaterThan(r0.top);
+        expect(r2.top).to.be.greaterThan(r1.top);
         // Sin solapamiento vertical
-        expect(rects[1].top).to.be.at.least(
-          rects[0].bottom - 1,
-          "la entrada 2 no debe solapar la entrada 1",
-        );
-        expect(rects[2].top).to.be.at.least(
-          rects[1].bottom - 1,
-          "la entrada 3 no debe solapar la entrada 2",
-        );
+        expect(r1.top).to.be.at.least(r0.bottom - 1, "la entrada 2 no debe solapar la entrada 1");
+        expect(r2.top).to.be.at.least(r1.bottom - 1, "la entrada 3 no debe solapar la entrada 2");
 
         // Sin desbordamiento horizontal más allá del scroll area (responsive: ancho limitado)
         const scrollArea = document.getElementById("cabt-scroll-area") as HTMLElement | null;
@@ -145,12 +168,18 @@ describe("cypress-backend-tool - Diseño mixto cy.http + cy.query", () => {
       .then(($els) => {
         const els = [...($els as unknown as HTMLElement[])];
         const rects = els.map((el) => el.getBoundingClientRect());
-        expect(rects[1].top).to.be.at.least(
-          rects[0].bottom - 1,
+        const r0 = rects[0];
+        const r1 = rects[1];
+        const r2 = rects[2];
+        if (!r0 || !r1 || !r2) {
+          throw new Error("se esperaban 3 entradas con geometría para verificar el layout móvil");
+        }
+        expect(r1.top).to.be.at.least(
+          r0.bottom - 1,
           "móvil: la entrada 2 no debe solapar la entrada 1",
         );
-        expect(rects[2].top).to.be.at.least(
-          rects[1].bottom - 1,
+        expect(r2.top).to.be.at.least(
+          r1.bottom - 1,
           "móvil: la entrada 3 no debe solapar la entrada 2",
         );
         // La grilla del par debe ser de una sola columna en ancho estrecho (container query @ max-width:680px -> 1fr)

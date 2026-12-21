@@ -1,5 +1,7 @@
 /// <reference types="cypress" />
 
+export {};
+
 /**
  * Pruebas E2E de configuración del plugin
  *
@@ -9,7 +11,10 @@
  *   Clase CSS collapsed de snapshotOnly
  *   Alternador de log de depuración
  */
-describe("Configuración del Plugin", () => {
+// S17: spec live (jsonplaceholder). Opt-in con `E2E_LIVE=1`.
+const describeLive = Cypress.expose("e2eLive") === true ? describe : describe.skip;
+
+describeLive("Configuración del Plugin", () => {
   afterEach(() => {
     Cypress.expose({ snapshotOnly: false });
   });
