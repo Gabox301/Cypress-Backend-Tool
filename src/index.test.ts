@@ -7,8 +7,10 @@
  * mocks deben existir primero.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { dbQueryFailure } from "$lib/utils/db-envelope";
 import type { DbConnectionOptions } from "./support/plugin-types";
-import { getTestStore } from "./support/test-store";
+import type { ApiCall, DbQuery } from "$lib/types";
+import { getTestStore, recordApiCall, recordDbQuery, resetTestStore } from "./support/test-store";
 
 // ---------------------------------------------------------------------------
 // Fábricas de mocks (hoisted — disponibles antes de la importación del módulo)
@@ -94,39 +96,6 @@ function chainable<T>(outcome: Promise<T>) {
     // eslint-disable-next-line unicorn/no-thenable -- doble deliberado: emula el Chainable de Cypress, que es thenable por definición
     then: (onFulfilled: (value: T) => unknown) => outcome.then(onFulfilled),
   } as unknown as Cypress.Chainable<T>;
-}
-
-/**
- * #5 (S3): envelope que devuelve `db:query` ante un fallo de pg — mismo contrato
- * que src/node/tasks.ts, con el SQLSTATE preservado. Los dobles de `cy.task`
- * resuelven esto en vez de rechazar, que es el único camino alcanzable en un
- * runner real.
- */
-function dbQueryFailureEnvelope(err: unknown): {
-  ok: false;
-  code: string | null;
-  message: string;
-} {
-  const code = (err as { code?: unknown } | null | undefined)?.code;
-  const message = dbFailureMessage(err);
-  return {
-    ok: false,
-    code: typeof code === "string" && code.trim() !== "" ? code.trim() : null,
-    message,
-  };
-}
-
-/** Misma proyección que `pgErrorMessage` en src/node/tasks.ts (#16 incluido). */
-function dbFailureMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  try {
-    const json = JSON.stringify(err);
-    if (typeof json === "string") return json;
-  } catch {
-    // Circular/BigInt: mismo literal que el handler Node.
-  }
-  return "unknown error";
 }
 
 // ---------------------------------------------------------------------------
@@ -249,18 +218,6 @@ describe("conexión de stores", () => {
     clearApiCalls();
     clearDbQueries();
   });
-
-  function _mockApiResponse(status = 200, body: unknown = { ok: true }) {
-    return {
-      status,
-      statusText: status === 200 ? "OK" : "Not Found",
-      headers: { "content-type": "application/json" },
-      body,
-      duration: 42,
-      size: JSON.stringify(body).length,
-      cookies: [],
-    };
-  }
 
   function mockHttpHandler(url: string, method = "GET", status = 200) {
     const options = { url, method };
@@ -1117,7 +1074,7 @@ describe("DB failure entries (FCU-02)", () => {
           Promise.resolve(
             options.queryError === undefined
               ? (options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
-              : dbQueryFailureEnvelope(options.queryError),
+              : dbQueryFailure(options.queryError),
           ),
         );
       },
@@ -1487,7 +1444,9 @@ describe("cy.query guard hardening (GUA-1..GUA-3)", () => {
         return Promise.resolve({ host: "localhost", port: 5432, database: "test_db" });
       }
       if (taskName === "db:query") {
-        return tasks["db:query"](args ?? {});
+        const dbQueryTask = tasks["db:query"];
+        if (!dbQueryTask) return Promise.reject(new Error("db:query task missing"));
+        return dbQueryTask(args ?? {});
       }
       return Promise.reject(new Error(`Unexpected task: ${taskName}`));
     });
@@ -1859,6 +1818,38 @@ describe("http retry refinado (PH2-T1)", () => {
     expect(result.status).toBe(200);
     expect(result.attempts).toHaveLength(3);
     expect(result.retryCount).toBe(2);
+  });
+
+  it("S5: attempts son snapshots planos y el resultado no contiene ciclos", async () => {
+    mockRequestSequence([
+      { status: 500, body: { e: 1 } },
+      { status: 200, body: { ok: true } },
+    ]);
+    const result = (await httpHandler()({
+      url: "https://api.example.com/flaky",
+      method: "GET",
+      retry: { retries: 1, delay: 0 },
+    })) as Record<string, any>;
+    expect(result.attempts).toHaveLength(2);
+    expect(result.attempts.at(-1)).not.toBe(result);
+    expect("attempts" in (result.attempts.at(-1) as object)).toBe(false);
+    expect(() => JSON.stringify(result)).not.toThrow();
+    expect(() => structuredClone(result)).not.toThrow();
+  });
+
+  it("S5: el entry de fallo con retry tampoco tiene ciclo", async () => {
+    mockRequestSequence([{ status: 500 }, { status: 500 }]);
+    await expect(
+      httpHandler()({
+        url: "https://api.example.com/down",
+        method: "GET",
+        retry: { retries: 1, delay: 0 },
+      }),
+    ).rejects.toThrow("500");
+    const entry = apiCallsStore[0] as Record<string, any>;
+    expect(entry.response.attempts).toHaveLength(2);
+    expect(entry.response.attempts.at(-1)).not.toBe(entry.response);
+    expect(() => JSON.stringify(entry.response)).not.toThrow();
   });
 
   it("agota reintentos en 500 y lanza por defecto", async () => {
@@ -2259,7 +2250,7 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
         Promise.resolve(
           options.queryError === undefined
             ? (options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
-            : dbQueryFailureEnvelope(options.queryError),
+            : dbQueryFailure(options.queryError),
         ),
       );
     });
@@ -2341,23 +2332,51 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
     expect(entry.connectionId).not.toContain("undefined");
   });
 
-  it("#4: user/password-only overrides count as connection intent and proceed", async () => {
+  it("#4/S11: user/password-only overrides without a snapshot fail closed — credentials are not an endpoint", async () => {
     mockExpose({});
     const task = mockDbTasks();
+    const sql = `SELECT '${SQL_CANARY}'`;
 
-    await queryHandler()("SELECT 1", {
+    const caught = await catchQuery(sql, {
       user: CONN_CANARY,
       password: CONN_CANARY,
+    });
+
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).toContain("database connection is unknown");
+    expect(message).not.toContain(CONN_CANARY);
+    expect(message).not.toContain(SQL_CANARY);
+    expect(task).not.toHaveBeenCalled();
+    expect(dbQueriesStore).toHaveLength(1);
+    const entry = dbQueriesStore[0] as Record<string, any>;
+    expect(entry.connectionId).toBe("unknown");
+    expect(entry.database).toBe("unknown");
+    expect(entry.query).toBe(sql);
+  });
+
+  it("S11: user/password-only overrides with a setup snapshot proceed via the snapshot endpoint", async () => {
+    mockExpose({
+      dbHost: "snapshot.example.test",
+      dbPort: "5433",
+      dbDatabase: "snapshot_db",
+    });
+    const task = mockDbTasks({ queryResult: { rows: [], rowCount: 0 } });
+
+    await queryHandler()("SELECT 1", {
+      user: "override_user",
+      password: "override_password",
     });
 
     expect(task).toHaveBeenCalledTimes(1);
     expect(task.mock.calls[0]?.[1]).toEqual({
       query: "SELECT 1",
-      user: CONN_CANARY,
-      password: CONN_CANARY,
+      user: "override_user",
+      password: "override_password",
     });
     const entry = dbQueriesStore[0] as Record<string, any>;
-    expect(entry.connectionId).toBe("localhost:5432/test_db");
+    expect(entry.connectionId).toBe("snapshot.example.test:5433/snapshot_db");
+    expect(entry.database).toBe("snapshot_db");
   });
 
   // -------------------------------------------------------------------------
@@ -2772,5 +2791,356 @@ describe("#4 — AUT window sólo recibe proyecciones redactadas", () => {
     expect(JSON.stringify(windowApiHistory().at(-1))).not.toContain(SECRET);
     const raw = getTestStore().apiCalls.at(-1) as unknown as Record<string, any>;
     expect(raw.request.body).toEqual({ password: SECRET });
+  });
+});
+
+// ===========================================================================
+// S12 — Cypress reusa el id del runnable en reintentos: el test store crudo y
+// la proyección de `window` deben arrancar limpios en cada intento.
+// ===========================================================================
+describe("S12 — test-store se resetea en retries y en beforeEach", () => {
+  let apiCallsStore: unknown[];
+  let dbQueriesStore: unknown[];
+  let addApiStore: (call: ApiCall) => void;
+  let addDbStore: (query: DbQuery) => void;
+  let clearApiStore: () => void;
+  let clearDbStore: () => void;
+
+  beforeAll(async () => {
+    await import("./index");
+    const stores = await import("./lib/stores.svelte");
+    apiCallsStore = stores.apiCalls as unknown[];
+    dbQueriesStore = stores.dbQueries as unknown[];
+    addApiStore = stores.addApiCall;
+    addDbStore = stores.addDbQuery;
+    clearApiStore = stores.clearApiCalls;
+    clearDbStore = stores.clearDbQueries;
+  });
+
+  beforeEach(() => {
+    clearApiStore();
+    clearDbStore();
+    delete (window as unknown as { __cypress_backend_tool__?: Record<string, unknown> })
+      .__cypress_backend_tool__;
+    setRunnable("test-s12-default", 0);
+  });
+
+  function setRunnable(id: string, retry?: number): void {
+    const runnable = retry === undefined ? { id } : { id, _currentRetry: retry };
+    cyStateMock.mockImplementation((key: string) => {
+      if (key === "window") return window;
+      if (key === "document") return document;
+      if (key === "runnable") return runnable;
+      return undefined;
+    });
+  }
+
+  function apiCall(id: string): ApiCall {
+    return {
+      id,
+      request: { url: "https://api.example.test/s12", method: "GET" },
+      response: {
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        body: { ok: true },
+        duration: 1,
+        size: 10,
+        cookies: [],
+      },
+      timestamp: Date.now(),
+    } as ApiCall;
+  }
+
+  function dbQuery(id: string): DbQuery {
+    return {
+      id,
+      connectionId: "conn-s12",
+      query: `SELECT '${id}'`,
+      result: [{ id }],
+      duration: 1,
+      timestamp: Date.now(),
+    };
+  }
+
+  function windowBucket(testId: string): { apiCalls: unknown[]; dbQueries: unknown[] } | undefined {
+    const win = window as unknown as {
+      __cypress_backend_tool__?: Record<string, { apiCalls: unknown[]; dbQueries: unknown[] }>;
+    };
+    return win.__cypress_backend_tool__?.[testId];
+  }
+
+  it("S12: un retry con el mismo id y _currentRetry incrementado arranca crudo y proyección vacíos", () => {
+    setRunnable("s12-retry", 0);
+    recordApiCall(apiCall("call-attempt-0"));
+    recordDbQuery(dbQuery("query-attempt-0"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().dbQueries).toHaveLength(1);
+    expect(windowBucket("s12-retry")?.apiCalls).toHaveLength(1);
+    expect(windowBucket("s12-retry")?.dbQueries).toHaveLength(1);
+
+    setRunnable("s12-retry", 1);
+    expect(getTestStore().apiCalls).toEqual([]);
+    expect(getTestStore().dbQueries).toEqual([]);
+    expect(windowBucket("s12-retry")?.apiCalls ?? []).toEqual([]);
+    expect(windowBucket("s12-retry")?.dbQueries ?? []).toEqual([]);
+
+    recordApiCall(apiCall("call-attempt-1"));
+    recordDbQuery(dbQuery("query-attempt-1"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().apiCalls[0]?.id).toBe("call-attempt-1");
+    expect(getTestStore().dbQueries).toHaveLength(1);
+    expect(getTestStore().dbQueries[0]?.id).toBe("query-attempt-1");
+    expect(windowBucket("s12-retry")?.apiCalls).toHaveLength(1);
+    expect(windowBucket("s12-retry")?.dbQueries).toHaveLength(1);
+  });
+
+  it("S12: sin retry el mismo id conserva el historial (comportamiento por defecto)", () => {
+    setRunnable("s12-same");
+    recordApiCall(apiCall("same-a"));
+    recordApiCall(apiCall("same-b"));
+    expect(getTestStore().apiCalls).toHaveLength(2);
+    expect(windowBucket("s12-same")?.apiCalls).toHaveLength(2);
+
+    setRunnable("s12-same", 0);
+    expect(getTestStore().apiCalls).toHaveLength(2);
+    expect(windowBucket("s12-same")?.apiCalls).toHaveLength(2);
+  });
+
+  it("S12: un cambio de id sin retry sigue reiniciando el store crudo", () => {
+    setRunnable("s12-a", 0);
+    recordApiCall(apiCall("id-a"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+
+    setRunnable("s12-b", 0);
+    expect(getTestStore().apiCalls).toEqual([]);
+    expect(getTestStore().dbQueries).toEqual([]);
+    recordApiCall(apiCall("id-b"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().apiCalls[0]?.id).toBe("id-b");
+    expect(windowBucket("s12-b")?.apiCalls).toHaveLength(1);
+  });
+
+  it("S12: el cleanup de beforeEach reinicia el test store y su proyección junto con los stores de UI", async () => {
+    const hooks = (await import("./support/hooks")) as unknown as Record<string, unknown>;
+    const cleanup = hooks.runBeforeEachCleanup;
+    expect(typeof cleanup).toBe("function");
+
+    setRunnable("s12-hook", 0);
+    addApiStore(apiCall("ui-call"));
+    addDbStore(dbQuery("ui-query"));
+    recordApiCall(apiCall("raw-call"));
+    recordDbQuery(dbQuery("raw-query"));
+    expect(apiCallsStore).toHaveLength(1);
+    expect(dbQueriesStore).toHaveLength(1);
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().dbQueries).toHaveLength(1);
+    expect(windowBucket("s12-hook")?.apiCalls).toHaveLength(1);
+    expect(windowBucket("s12-hook")?.dbQueries).toHaveLength(1);
+
+    (cleanup as () => void)();
+
+    expect(apiCallsStore).toHaveLength(0);
+    expect(dbQueriesStore).toHaveLength(0);
+    expect(getTestStore().apiCalls).toEqual([]);
+    expect(getTestStore().dbQueries).toEqual([]);
+    expect(windowBucket("s12-hook")?.apiCalls ?? []).toEqual([]);
+    expect(windowBucket("s12-hook")?.dbQueries ?? []).toEqual([]);
+  });
+});
+
+// ===========================================================================
+// S17 — llamadas solapadas cy.http()/cy.query(): cada comando conserva su
+// propio estado (respuesta/consulta, store, proyección) y el DOM respeta el
+// orden de llamada aunque las promesas resuelvan en orden inverso.
+// ===========================================================================
+describe("S17 — concurrencia y orden de cy.http()/cy.query()", () => {
+  let stores: typeof import("./lib/stores.svelte");
+
+  type RequestResult = {
+    status: number;
+    statusText: string;
+    headers: Record<string, string>;
+    body: unknown;
+  };
+
+  type TaskResult = { rows: unknown[]; rowCount: number };
+
+  type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
+
+  function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  function windowBucket(): { apiCalls: unknown[]; dbQueries: unknown[] } {
+    const win = window as unknown as {
+      __cypress_backend_tool__?: Record<string, { apiCalls: unknown[]; dbQueries: unknown[] }>;
+    };
+    return win.__cypress_backend_tool__?.["test-1"] ?? { apiCalls: [], dbQueries: [] };
+  }
+
+  function entryIdsInDom(): string[] {
+    return Array.from(document.querySelectorAll("#cabt-scroll-area [id^='cabt-entry-']")).map(
+      (el) => el.id.replace("cabt-entry-", ""),
+    );
+  }
+
+  beforeAll(async () => {
+    await import("./index");
+    stores = await import("./lib/stores.svelte");
+  });
+
+  beforeEach(() => {
+    stores.clearApiCalls();
+    stores.clearDbQueries();
+    resetTestStore();
+    delete (window as unknown as { __cypress_backend_tool__?: Record<string, unknown> })
+      .__cypress_backend_tool__;
+  });
+
+  it("S17: cy.http() lento + cy.query() rápido resueltos en orden inverso no mezclan estado", async () => {
+    const request = deferred<RequestResult>();
+    const task = deferred<TaskResult>();
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi.fn(() => request.promise);
+    (globalThis.cy as unknown as Record<string, unknown>).task = vi.fn(() => task.promise);
+
+    const httpHandler = capturedCommands["http"] as (
+      options: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    const queryHandler = capturedCommands["query"] as (
+      query: string,
+      connectionOptions?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+
+    const httpPromise = httpHandler({
+      url: "https://overlap.example.test/slow?token=HTTP_SECRET",
+      method: "POST",
+      headers: { authorization: "Bearer HTTP_SECRET" },
+      body: { password: "HTTP_SECRET" },
+    });
+    const queryPromise = queryHandler("SELECT 'QUERY_SECRET' AS secret", {
+      host: "overlap-db.example.test",
+      port: 5544,
+      database: "overlap_db",
+    });
+
+    // La query (rápida) resuelve antes que el HTTP (lento).
+    task.resolve({ rows: [{ source: "query", secret: "QUERY_SECRET" }], rowCount: 1 });
+    const queryResult = await queryPromise;
+    expect(queryResult["rows"]).toEqual([{ source: "query", secret: "QUERY_SECRET" }]);
+    expect(stores.dbQueries).toHaveLength(1);
+    expect(stores.apiCalls).toHaveLength(0);
+
+    request.resolve({
+      status: 201,
+      statusText: "Created",
+      headers: { "content-type": "application/json" },
+      body: { source: "http", password: "HTTP_SECRET" },
+    });
+    const httpResult = await httpPromise;
+    expect(httpResult["status"]).toBe(201);
+    expect(httpResult["body"]).toEqual({ source: "http", password: "HTTP_SECRET" });
+
+    expect(stores.apiCalls).toHaveLength(1);
+    expect(stores.dbQueries).toHaveLength(1);
+    const apiEntry = stores.apiCalls[0];
+    const dbEntry = stores.dbQueries[0];
+    expect(apiEntry).toBeDefined();
+    expect(dbEntry).toBeDefined();
+    if (!apiEntry || !dbEntry) return;
+
+    expect(apiEntry.request.url).toBe("https://overlap.example.test/slow?token=HTTP_SECRET");
+    expect(apiEntry.response?.body).toEqual({ source: "http", password: "HTTP_SECRET" });
+    expect(dbEntry.query).toBe("SELECT 'QUERY_SECRET' AS secret");
+    expect(dbEntry.result).toEqual([{ source: "query", secret: "QUERY_SECRET" }]);
+    expect(dbEntry.connectionId).toBe("overlap-db.example.test:5544/overlap_db");
+    expect(JSON.stringify(apiEntry)).not.toContain("QUERY_SECRET");
+    expect(JSON.stringify(dbEntry)).not.toContain("HTTP_SECRET");
+
+    // El orden visual sigue el orden de llamada (http, query), no el de resolución.
+    expect(entryIdsInDom()).toEqual([apiEntry.id, dbEntry.id]);
+
+    // Proyección de la ventana AUT aislada por tipo y redactada.
+    const bucket = windowBucket();
+    expect(bucket.apiCalls).toHaveLength(1);
+    expect(bucket.dbQueries).toHaveLength(1);
+    expect(JSON.stringify(bucket)).not.toContain("HTTP_SECRET");
+    expect(JSON.stringify(bucket)).not.toContain("QUERY_SECRET");
+  });
+
+  it("S17: múltiples cy.http()/cy.query() solapados preservan orden de llamada y datos propios", async () => {
+    const req1 = deferred<RequestResult>();
+    const req2 = deferred<RequestResult>();
+    const task = deferred<TaskResult>();
+    (globalThis.cy as unknown as Record<string, unknown>).request = vi
+      .fn()
+      .mockImplementationOnce(() => req1.promise)
+      .mockImplementationOnce(() => req2.promise);
+    (globalThis.cy as unknown as Record<string, unknown>).task = vi.fn(() => task.promise);
+
+    const httpHandler = capturedCommands["http"] as (
+      options: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    const queryHandler = capturedCommands["query"] as (
+      query: string,
+      connectionOptions?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+
+    const http1Promise = httpHandler({
+      url: "https://overlap.example.test/first",
+      method: "PUT",
+      body: { password: "HTTP_ONE" },
+    });
+    const queryPromise = queryHandler("SELECT 'QUERY_SECRET' AS source", {
+      host: "db.example.test",
+      port: 5432,
+      database: "ordered_db",
+    });
+    const http2Promise = httpHandler({
+      url: "https://overlap.example.test/second",
+      method: "DELETE",
+      headers: { authorization: "Bearer HTTP_TWO" },
+    });
+
+    // Resolución invertida: query, luego http2, luego http1.
+    task.resolve({ rows: [{ source: "query", secret: "QUERY_SECRET" }], rowCount: 1 });
+    await queryPromise;
+    req2.resolve({ status: 200, statusText: "OK", headers: {}, body: { source: "http2" } });
+    await http2Promise;
+    req1.resolve({ status: 200, statusText: "OK", headers: {}, body: { source: "http1" } });
+    await http1Promise;
+
+    expect(stores.apiCalls).toHaveLength(2);
+    expect(stores.dbQueries).toHaveLength(1);
+    const dbEntry = stores.dbQueries[0];
+    expect(dbEntry).toBeDefined();
+    if (!dbEntry) return;
+    const first = stores.apiCalls.find((entry) => entry.request.url.endsWith("/first"));
+    const second = stores.apiCalls.find((entry) => entry.request.url.endsWith("/second"));
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (!first || !second) return;
+
+    expect(first.response?.body).toEqual({ source: "http1" });
+    expect(second.response?.body).toEqual({ source: "http2" });
+    expect(dbEntry.query).toBe("SELECT 'QUERY_SECRET' AS source");
+    expect(dbEntry.result).toEqual([{ source: "query", secret: "QUERY_SECRET" }]);
+    expect(JSON.stringify(first)).not.toContain("HTTP_TWO");
+    expect(JSON.stringify(second)).not.toContain("HTTP_ONE");
+    expect(JSON.stringify(dbEntry)).not.toContain("HTTP_");
+
+    // Orden visual = orden de llamada: http1, query, http2 (aunque completaron al revés).
+    expect(entryIdsInDom()).toEqual([first.id, dbEntry.id, second.id]);
+
+    const bucket = windowBucket();
+    expect(bucket.apiCalls).toHaveLength(2);
+    expect(bucket.dbQueries).toHaveLength(1);
+    expect(JSON.stringify(bucket)).not.toContain("HTTP_ONE");
+    expect(JSON.stringify(bucket)).not.toContain("HTTP_TWO");
+    expect(JSON.stringify(bucket)).not.toContain("QUERY_SECRET");
   });
 });

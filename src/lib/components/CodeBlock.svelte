@@ -10,6 +10,9 @@
   let { data = null, comparisonData = undefined, expected = undefined, format = 'json' }: Props = $props();
   let copied = $state(false);
   let copyFailed = $state(false);
+  function liveCopyButton(node: HTMLButtonElement): () => void {
+    return registerLiveCopyButton(node).destroy;
+  }
   let formattedData = $derived.by(() => {
     if (!data) return '';
     if (typeof data === 'string') return data;
@@ -20,6 +23,8 @@
     }
   });
   let lines = $derived(formattedData.split('\n'));
+  const MAX_TOKENIZED_LINES = 200;
+  let usePlainFallback = $derived(lines.length > MAX_TOKENIZED_LINES);
   let rawComparisonData = $derived(comparisonData === undefined ? data : comparisonData);
   let expectResult = $derived.by(() => {
     if (format !== 'json' || expected === undefined) {
@@ -49,8 +54,8 @@
       if (m.index > lastIndex) {
         tokens.push({ text: line.slice(lastIndex, m.index) });
       }
-      tokens.push({ text: m[1], class: 'json-key' });
-      tokens.push({ text: m[2] });
+      tokens.push({ text: m[1] ?? '', class: 'json-key' });
+      tokens.push({ text: m[2] ?? '' });
       if (m[3] !== undefined) {
         const value = m[3];
         if (value === 'true' || value === 'false') tokens.push({ text: value, class: 'json-bool' });
@@ -65,6 +70,10 @@
     }
     return tokens;
   }
+  let tokenizedLines = $derived.by(() => {
+    if (usePlainFallback) return [];
+    return lines.map((line) => tokenize(line));
+  });
   async function copyToClipboard(event: MouseEvent) {
     // El DOM vivo usa el handler de Svelte. Detener la propagación evita que el
     // listener delegado intente copiar el mismo bloque por segunda vez.
@@ -103,44 +112,55 @@
           {/if}
         </div>
         <button
-          class="copy-btn"
+          class={['copy-btn', { done: copied, failed: copyFailed }]}
           data-copy
-          data-copy-text={formattedData}
-          class:done={copied}
-          class:failed={copyFailed}
-          use:registerLiveCopyButton
+          {@attach liveCopyButton}
           onclick={copyToClipboard}
         >
           {copied ? '✓ copied' : copyFailed ? 'copy failed' : 'copy'}
         </button>
       </div>
       <div class="code-body">
-        <div class="gutter">
-          {#each lines as _, i (i)}
-            <div
-              class="line-num"
-              class:num-match={lineStatuses[i] === 'match'}
-              class:num-mismatch={lineStatuses[i] === 'mismatch'}
-              class:num-nullish={lineStatuses[i] === 'nullish'}
-            >
-              {i + 1}
-            </div>
-          {/each}
-          <div class="gutter-filler"></div>
-        </div>
-        <div class="code-content">
-          {#each lines as line, i (i)}
-            <div
-              class="code-line"
-              class:line-match={lineStatuses[i] === 'match'}
-              class:line-mismatch={lineStatuses[i] === 'mismatch'}
-              class:line-nullish={lineStatuses[i] === 'nullish'}
-            >
-              <pre>{#each tokenize(line) as token, j (j)}{#if token.class}<span class={token.class}>{token.text}</span
-                    >{:else}{token.text}{/if}{/each}</pre>
-            </div>
-          {/each}
-        </div>
+        {#if usePlainFallback}
+          <div class="code-content plain">
+            <div class="code-line"><pre>{formattedData}</pre></div>
+          </div>
+        {:else}
+          <div class="gutter">
+            {#each lines as _, i (i)}
+              <div
+                class={[
+                  'line-num',
+                  {
+                    'num-match': lineStatuses[i] === 'match',
+                    'num-mismatch': lineStatuses[i] === 'mismatch',
+                    'num-nullish': lineStatuses[i] === 'nullish',
+                  },
+                ]}
+              >
+                {i + 1}
+              </div>
+            {/each}
+            <div class="gutter-filler"></div>
+          </div>
+          <div class="code-content">
+            {#each tokenizedLines as tokens, i (i)}
+              <div
+                class={[
+                  'code-line',
+                  {
+                    'line-match': lineStatuses[i] === 'match',
+                    'line-mismatch': lineStatuses[i] === 'mismatch',
+                    'line-nullish': lineStatuses[i] === 'nullish',
+                  },
+                ]}
+              >
+                <pre>{#each tokens as token, j (j)}{#if token.class}<span class={token.class}>{token.text}</span
+                      >{:else}{token.text}{/if}{/each}</pre>
+              </div>
+            {/each}
+          </div>
+        {/if}
       </div>
     </div>
   {/if}
@@ -302,6 +322,10 @@
     flex: 1;
     min-width: 0;
     min-height: 100%;
+  }
+  .code-content.plain {
+    min-height: 0;
+    padding: 4px 0;
   }
   .line-num {
     padding: 0;

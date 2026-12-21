@@ -80,6 +80,22 @@ describe("CodeBlock — coloreado JSON", () => {
     expect(codeBlock).not.toBeNull();
   });
 
+  it("no duplica el payload en un atributo data-copy-text", () => {
+    render(CodeBlock, { props: { data: { key: "value" }, format: "json" } });
+    const copyBtn = document.querySelector<HTMLButtonElement>("[data-copy]");
+    expect(copyBtn).not.toBeNull();
+    expect(copyBtn?.hasAttribute("data-copy-text")).toBe(false);
+  });
+
+  it("usa un fallback <pre> plano para payloads enormes sin renderizar miles de líneas", () => {
+    const data = { items: Array.from({ length: 300 }, (_, i) => ({ id: i })) };
+    render(CodeBlock, { props: { data, format: "json" } });
+    const codeLines = document.querySelectorAll(".code-line");
+    expect(codeLines.length).toBeLessThanOrEqual(200);
+    const pre = document.querySelector(".code-content pre");
+    expect(pre?.textContent).toBe(JSON.stringify(data, null, 2));
+  });
+
   it("copia los datos formateados al portapapeles al hacer clic en el botón", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -148,13 +164,19 @@ describe("CodeBlock — coloreado JSON", () => {
     const nullishLines = document.querySelectorAll(".line-nullish");
 
     expect(matchLines.length).toBe(1);
-    expect(matchLines[0].textContent).toContain('"name": "Leanne Graham"');
+    const matchLine = matchLines[0];
+    if (!matchLine) throw new Error("Expected a matching line");
+    expect(matchLine.textContent).toContain('"name": "Leanne Graham"');
 
     expect(mismatchLines.length).toBe(1);
-    expect(mismatchLines[0].textContent).toContain('"username": "Bret"');
+    const mismatchLine = mismatchLines[0];
+    if (!mismatchLine) throw new Error("Expected a mismatching line");
+    expect(mismatchLine.textContent).toContain('"username": "Bret"');
 
     expect(nullishLines.length).toBe(1);
-    expect(nullishLines[0].textContent).toContain('"email": null');
+    const nullishLine = nullishLines[0];
+    if (!nullishLine) throw new Error("Expected a nullish line");
+    expect(nullishLine.textContent).toContain('"email": null');
 
     // Insignias en la cabecera
     expect(screen.getByText("✓ 1 match")).toBeInTheDocument();

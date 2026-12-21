@@ -34,6 +34,42 @@ export function reserveEntry(id: string, doc: Document = document): HTMLElement 
 }
 
 /**
+ * Monta un EntryPanel dentro de un div ya resuelto, limpiando cualquier HTML
+ * estático previo (placeholders o clones de snapshot) y registrando la entrada.
+ */
+function mountEntryPanel(data: ApiCall | DbQuery, div: HTMLElement): HTMLElement {
+  div.innerHTML = "";
+  // Monta el componente de la entrada con las props congeladas en el momento de la llamada.
+  const component = mount(EntryPanel, {
+    target: div,
+    props: {
+      data,
+      hideCredentials: pluginConfig.hideCredentials,
+      hideCredentialsOptions: pluginConfig.hideCredentialsOptions,
+      snapshotOnly: pluginConfig.snapshotOnly,
+    },
+  });
+  // Registra la entrada (con su payload de datos) para poder desmontarla luego o
+  // revivirla en un contenedor nuevo después de un intercambio de body.
+  EntryRegistry.register(data.id, component, div, data);
+  // Cota única (#9): el store evicta al empujar y el DOM debe evictarse en el
+  // mismo punto; si solo se acota el store, la entrada queda huérfana montada y
+  // refreshEntry termina pintando datos crudos ya evictados.
+  EntryRegistry.cap(entryKind(data), MAX_STORE_ENTRIES);
+  return div;
+}
+
+/**
+ * Monta un EntryPanel nuevo dentro de un elemento div#cabt-entry-{id} que ya
+ * existe en el DOM (p.ej. el nodo clonado de un shell adoptado). No busca ni
+ * crea el div: el caller resolvió el nodo visible. Reemplaza su contenido
+ * estático y registra la entrada como mountEntry.
+ */
+export function mountEntryInto(data: ApiCall | DbQuery, div: HTMLElement): HTMLElement {
+  return mountEntryPanel(data, div);
+}
+
+/**
  * Monta un EntryPanel independiente en un div#cabt-entry-{id} persistente dentro
  * del contenedor del plugin. La entrada se registra en EntryRegistry (con su
  * payload de datos capturado, de modo que un intercambio posterior de body pueda
@@ -95,22 +131,5 @@ export function mountEntry(data: ApiCall | DbQuery, doc: Document = document): H
       scrollArea.appendChild(div);
     }
   }
-  // Monta el componente de la entrada con las props congeladas en el momento de la llamada.
-  const component = mount(EntryPanel, {
-    target: div,
-    props: {
-      data,
-      hideCredentials: pluginConfig.hideCredentials,
-      hideCredentialsOptions: pluginConfig.hideCredentialsOptions,
-      snapshotOnly: pluginConfig.snapshotOnly,
-    },
-  });
-  // Registra la entrada (con su payload de datos) para poder desmontarla luego o
-  // revivirla en un contenedor nuevo después de un intercambio de body.
-  EntryRegistry.register(id, component, div, data);
-  // Cota única (#9): el store evicta al empujar y el DOM debe evictarse en el
-  // mismo punto; si solo se acota el store, la entrada queda huérfana montada y
-  // refreshEntry termina pintando datos crudos ya evictados.
-  EntryRegistry.cap(entryKind(data), MAX_STORE_ENTRIES);
-  return div;
+  return mountEntryPanel(data, div);
 }

@@ -126,22 +126,9 @@
     }
     const onResize = (): void => scheduleUpdateThumb();
     win?.addEventListener('resize', onResize);
-    const onWindowError = (e: ErrorEvent) => {
-      if (e.message?.includes('ResizeObserver loop') || String(e.error?.message ?? '').includes('ResizeObserver')) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-      }
-    };
-    win?.addEventListener('error', onWindowError);
-    const onRejection = (e: PromiseRejectionEvent) => {
-      if (String(e.reason?.message ?? e.reason).includes('ResizeObserver')) e.preventDefault();
-    };
-    win?.addEventListener('unhandledrejection', onRejection);
     return () => {
       mo?.disconnect();
       win?.removeEventListener('resize', onResize);
-      win?.removeEventListener('error', onWindowError);
-      win?.removeEventListener('unhandledrejection', onRejection);
       win?.removeEventListener('mousemove', handleThumbMouseMove);
       win?.removeEventListener('mouseup', handleThumbMouseUp);
       doc.body.style.userSelect = '';
@@ -161,16 +148,14 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={track}
-    class="track"
-    class:visible={isHovering || isDragging}
+    class={['track', { visible: isHovering || isDragging }]}
     data-testid="scroll-track"
     onmousedown={handleTrackClick}
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={thumb}
-      class="thumb"
-      class:dragging={isDragging}
+      class={['thumb', { dragging: isDragging }]}
       data-testid="scroll-thumb"
       style="height:{thumbHeight}px; transform:translateY({thumbTop}px)"
       onmousedown={handleThumbMouseDown}

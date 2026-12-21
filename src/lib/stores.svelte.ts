@@ -4,8 +4,6 @@ import type { ApiCall, CypressApiPluginConfig, DbConnection, DbQuery } from "./t
 export const apiCalls = $state<ApiCall[]>([]);
 export const dbQueries = $state<DbQuery[]>([]);
 export const dbConnectionsGlobal = $state<DbConnection[]>([]);
-export const activeTab = $state<string | null>(null);
-export const isLoading = $state(false);
 
 // Configuración reactiva del plugin — alimentada desde getPluginConfig() vía App.svelte props
 export const pluginConfig = $state<CypressApiPluginConfig>({

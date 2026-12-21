@@ -21,10 +21,6 @@
 </ScrollArea>
 
 <style>
-  :global(body) {
-    margin: 0;
-    padding: 0;
-  }
   :global(#cypress-api-plugin-container) {
     position: fixed;
     top: 0;
@@ -141,24 +137,25 @@
     flex-shrink: 0;
   }
 
-  /* Estilo global de barra de desplazamiento personalizada para todos los elementos desplazables nativos (tarjetas internas).
+  /* Estilo de barra de desplazamiento personalizada acotado al overlay del plugin
+     (S1: no debe filtrarse a los elementos desplazables de la AUT).
      El viewport exterior de ScrollArea mantiene scrollbar-width:none, lo cual prevalece por mayor especificidad. */
-  :global(*) {
+  :global(#cypress-api-plugin-container *) {
     scrollbar-width: thin;
     scrollbar-color: rgba(0, 212, 255, 0.35) transparent;
   }
-  :global(*::-webkit-scrollbar) {
+  :global(#cypress-api-plugin-container *::-webkit-scrollbar) {
     width: 6px;
     height: 6px;
   }
-  :global(*::-webkit-scrollbar-track) {
+  :global(#cypress-api-plugin-container *::-webkit-scrollbar-track) {
     background: rgba(255, 255, 255, 0.04);
   }
-  :global(*::-webkit-scrollbar-thumb) {
+  :global(#cypress-api-plugin-container *::-webkit-scrollbar-thumb) {
     background: rgba(0, 212, 255, 0.35);
     border-radius: 3px;
   }
-  :global(*::-webkit-scrollbar-thumb:hover) {
+  :global(#cypress-api-plugin-container *::-webkit-scrollbar-thumb:hover) {
     background: rgba(0, 212, 255, 0.6);
   }
 </style>

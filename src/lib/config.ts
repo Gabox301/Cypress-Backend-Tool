@@ -43,19 +43,32 @@ export function mergeConfig(
   base: CypressApiPluginConfig,
   overrides: Partial<CypressApiPluginConfig>,
 ): CypressApiPluginConfig {
+  // #7 (S7): `undefined` en un override (típico de `{ flag: maybeFlag }`) significa
+  // "no lo especifiqué", no "borralo". Un spread crudo lo pisaría y, p.ej.,
+  // `hideCredentials: undefined` desactiva la redacción (fail-open).
+  const definedOverrides = Object.fromEntries(
+    Object.entries(overrides).filter(([, value]) => value !== undefined),
+  ) as Partial<CypressApiPluginConfig>;
+  const definedHideOptions = Object.fromEntries(
+    Object.entries(overrides.hideCredentialsOptions ?? {}).filter(
+      ([, value]) => value !== undefined,
+    ),
+  ) as Partial<CypressApiPluginConfig["hideCredentialsOptions"]>;
   return {
     ...base,
-    ...overrides,
+    ...definedOverrides,
     hideCredentialsOptions: {
       ...base.hideCredentialsOptions,
-      ...overrides.hideCredentialsOptions,
+      ...definedHideOptions,
     },
   };
 }
 
 /**
  * Establece overrides de configuración programáticos que tienen precedencia sobre
- * los valores de Cypress.expose(). Llama en `setupNodeEvents` o `beforeEach`.
+ * los valores de Cypress.expose(). Llama en el contexto browser/spec (support file,
+ * `beforeEach` o spec). NO funciona en `setupNodeEvents`: corre en Node en una
+ * instancia de módulo separada y el override no llega al bundle del navegador.
  *
  * @example
  * ```ts

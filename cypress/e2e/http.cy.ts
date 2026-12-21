@@ -1,4 +1,8 @@
-describe("cypress-backend-tool - Prueba de humo (cy.http)", () => {
+// S17: spec live (jsonplaceholder). Opt-in con `E2E_LIVE=1`.
+export {};
+const describeLive = Cypress.expose("e2eLive") === true ? describe : describe.skip;
+
+describeLive("cypress-backend-tool - Prueba de humo (cy.http)", () => {
   it("Petición GET con UI", () => {
     cy.http({
       url: "https://jsonplaceholder.typicode.com/users/1",

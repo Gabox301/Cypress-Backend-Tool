@@ -7,33 +7,213 @@ export function parseDatabase(connectionId: string | undefined): string {
 }
 
 export function stripCommentsAndStrings(sql: string): string {
-  let result = sql;
-  // Elimina comentarios de bloque /* ... */
-  result = result.replace(/\/\*[\s\S]*?\*\//g, " ");
-  // Elimina comentarios de línea -- hasta fin de línea
-  result = result.replace(/--.*$/gm, " ");
-  // Elimina strings entre comillas simples '...' manejando '' escapado
-  result = result.replace(/'(?:''|[^'])*'/g, " ");
+  let result = "";
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql.charAt(i);
+    if (ch === "'") {
+      i = readSingleQuoted(sql, i);
+      result += " ";
+      continue;
+    }
+    if (ch === '"') {
+      const end = readDoubleQuoted(sql, i);
+      result += sql.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "$") {
+      const end = readDollarQuoted(sql, i);
+      if (end !== null) {
+        i = end;
+        result += " ";
+        continue;
+      }
+    }
+    if (ch === "-" && sql.charAt(i + 1) === "-") {
+      i = readLineComment(sql, i);
+      result += " ";
+      continue;
+    }
+    if (ch === "/" && sql.charAt(i + 1) === "*") {
+      i = readBlockComment(sql, i);
+      result += " ";
+      continue;
+    }
+    result += ch;
+    i += 1;
+  }
   return result;
 }
 
+function readSingleQuoted(sql: string, start: number): number {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql.charAt(i) === "'") {
+      if (sql.charAt(i + 1) === "'") {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function readDoubleQuoted(sql: string, start: number): number {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql.charAt(i) === '"') {
+      if (sql.charAt(i + 1) === '"') {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function readDollarQuoted(sql: string, start: number): number | null {
+  const tagMatch = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(start));
+  if (!tagMatch) return null;
+  const delimiter = tagMatch[0];
+  const bodyStart = start + delimiter.length;
+  const closing = sql.indexOf(delimiter, bodyStart);
+  return closing === -1 ? sql.length : closing + delimiter.length;
+}
+
+function readLineComment(sql: string, start: number): number {
+  let i = start + 2;
+  while (i < sql.length && sql.charAt(i) !== "\n" && sql.charAt(i) !== "\r") {
+    i += 1;
+  }
+  return i;
+}
+
+function readBlockComment(sql: string, start: number): number {
+  let i = start + 2;
+  let depth = 1;
+  while (i < sql.length && depth > 0) {
+    if (sql.startsWith("/*", i)) {
+      depth += 1;
+      i += 2;
+    } else if (sql.startsWith("*/", i)) {
+      depth -= 1;
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+  return i;
+}
+
+function skipWhitespace(sql: string, start: number): number {
+  let i = start;
+  while (i < sql.length && /\s/.test(sql.charAt(i))) {
+    i += 1;
+  }
+  return i;
+}
+
+function matchKeyword(sql: string, start: number, keyword: string): number | null {
+  const candidate = sql.slice(start, start + keyword.length);
+  if (candidate.toUpperCase() !== keyword) return null;
+  const next = sql.charAt(start + keyword.length);
+  if (next !== "" && /[A-Za-z0-9_$]/.test(next)) return null;
+  return start + keyword.length;
+}
+
+function findMatchingParen(sql: string, openIndex: number): number {
+  let depth = 0;
+  let i = openIndex;
+  while (i < sql.length) {
+    const ch = sql.charAt(i);
+    if (ch === "'") {
+      i = readSingleQuoted(sql, i);
+      continue;
+    }
+    if (ch === '"') {
+      i = readDoubleQuoted(sql, i);
+      continue;
+    }
+    if (ch === "$") {
+      const end = readDollarQuoted(sql, i);
+      if (end !== null) {
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "-" && sql.charAt(i + 1) === "-") {
+      i = readLineComment(sql, i);
+      continue;
+    }
+    if (ch === "/" && sql.charAt(i + 1) === "*") {
+      i = readBlockComment(sql, i);
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
 export function removeCTE(sql: string): string {
-  const trimmed = sql.trim();
-  if (!/^\s*WITH\b/i.test(trimmed)) return sql;
-  // Busca el SELECT/INSERT/UPDATE/DELETE principal después de la definición CTE
-  // Heurística simple: ubica el último paréntesis de cierre del CTE y luego busca la palabra clave
-  // Para MVP, elimina segmentos WITH ... AS (...) de forma iterativa
-  let without = sql;
-  // Elimina la palabra clave WITH
-  without = without.replace(/^\s*WITH\b/i, " ");
-  // Elimina definiciones CTE: nombre AS (...), opcionalmente separadas por coma
-  // Itera para manejar múltiples CTEs
-  let prev: string;
-  do {
-    prev = without;
-    without = without.replace(/^\s*\S+\s+AS\s*\([^)]*\)\s*,?\s*/i, " ");
-  } while (without !== prev);
-  return without;
+  const leading = /^\s*WITH\b/i.exec(sql);
+  if (!leading) return sql;
+  let i = skipWhitespace(sql, leading[0].length);
+  const recursiveEnd = matchKeyword(sql, i, "RECURSIVE");
+  if (recursiveEnd !== null) {
+    i = skipWhitespace(sql, recursiveEnd);
+  }
+  while (i < sql.length) {
+    // Nombre del CTE: identificador simple o entrecomillado con comillas dobles
+    const nameStart = i;
+    if (sql.charAt(i) === '"') {
+      i = readDoubleQuoted(sql, i);
+    } else {
+      while (i < sql.length && /[A-Za-z0-9_$]/.test(sql.charAt(i))) {
+        i += 1;
+      }
+    }
+    if (i === nameStart) return sql;
+    i = skipWhitespace(sql, i);
+    // Lista de columnas opcional: cte(a, b)
+    if (sql.charAt(i) === "(") {
+      const closeColumns = findMatchingParen(sql, i);
+      if (closeColumns === -1) return sql;
+      i = skipWhitespace(sql, closeColumns + 1);
+    }
+    // AS [NOT] MATERIALIZED (...)
+    const asEnd = matchKeyword(sql, i, "AS");
+    if (asEnd === null) return sql;
+    i = skipWhitespace(sql, asEnd);
+    const notEnd = matchKeyword(sql, i, "NOT");
+    if (notEnd !== null) {
+      i = skipWhitespace(sql, notEnd);
+    }
+    const materializedEnd = matchKeyword(sql, i, "MATERIALIZED");
+    if (materializedEnd !== null) {
+      i = skipWhitespace(sql, materializedEnd);
+    }
+    if (sql.charAt(i) !== "(") return sql;
+    const closeBody = findMatchingParen(sql, i);
+    if (closeBody === -1) return sql;
+    i = skipWhitespace(sql, closeBody + 1);
+    if (sql.charAt(i) === ",") {
+      i = skipWhitespace(sql, i + 1);
+      continue;
+    }
+    return sql.slice(i);
+  }
+  return sql;
 }
 
 export function normalizeIdentifier(identifier: string): string {

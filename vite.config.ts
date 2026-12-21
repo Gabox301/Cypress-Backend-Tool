@@ -306,6 +306,7 @@ export default defineConfig({
         "src/support/*.ts",
         "src/lib/config.ts",
         "src/lib/types/index.ts",
+        "src/lib/utils/db-envelope.ts",
       ],
       // Nunca emitir declaraciones de tests al dist publicado.
       exclude: ["**/*.test.ts", "**/*.test-d.ts", "**/__tests__/**"],

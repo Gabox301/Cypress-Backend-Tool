@@ -4,6 +4,7 @@
  * Usa pg.Pool simulado para evitar conexiones de base de datos reales.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { isDbQueryFailure } from "$lib/utils/db-envelope";
 
 // ---------------------------------------------------------------------------
 // Mock de pg.Pool antes de cualquier import.
@@ -53,7 +54,6 @@ vi.mock("pg", () => {
 const loadEnvFileSpy = vi.spyOn(process, "loadEnvFile").mockImplementation(() => {});
 
 let setupDatabaseTasks: typeof import("./tasks").setupDatabaseTasks;
-let isDbQueryFailure: typeof import("./tasks").isDbQueryFailure;
 
 /** Helper para extraer los handlers de tareas del spy on */
 function getTasks(on: ReturnType<typeof vi.fn>): Record<string, unknown> {
@@ -64,7 +64,6 @@ describe("setupDatabaseTasks", () => {
   beforeAll(async () => {
     const mod = await import("./tasks");
     setupDatabaseTasks = mod.setupDatabaseTasks;
-    isDbQueryFailure = mod.isDbQueryFailure;
   });
   beforeEach(() => {
     vi.unstubAllEnvs();
@@ -145,9 +144,9 @@ describe("setupDatabaseTasks", () => {
     const on = vi.fn();
     setupDatabaseTasks(on);
     const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
-    expect(config.host).toBe("");
+    expect(config.host).toBe("localhost");
     expect(config.port).toBe(5432);
-    expect(config.database).toBe("");
+    expect(config.database).toBe("test_db");
     expect(config).not.toHaveProperty("user");
     expect(config).not.toHaveProperty("password");
   });
@@ -372,6 +371,19 @@ describe("setupDatabaseTasks", () => {
     expect(isDbQueryFailure(outcome)).toBe(true);
   });
 
+  it("#5: args inválidos no rechazan: devuelve envelope de fallo", async () => {
+    vi.stubEnv("CYPRESS_DB_HOST", "localhost");
+    const on = vi.fn();
+    setupDatabaseTasks(on);
+    const queryHandler = getTasks(on)["db:query"] as (args: unknown) => Promise<unknown>;
+    for (const badArgs of [undefined, null, {}, { query: 42 }]) {
+      const outcome = await queryHandler(badArgs);
+      expect(isDbQueryFailure(outcome), `args ${JSON.stringify(badArgs)}`).toBe(true);
+    }
+    expect(mockPoolQuery).not.toHaveBeenCalled();
+    expect(mockClientQuery).not.toHaveBeenCalled();
+  });
+
   it("#5: envelope con code null cuando el error no trae SQLSTATE", async () => {
     vi.stubEnv("CYPRESS_DB_HOST", "localhost");
     vi.stubEnv("CYPRESS_DB_PORT", "5432");
@@ -539,7 +551,7 @@ describe("setupDatabaseTasks", () => {
     const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
     expect(config.host).toBe("default-host");
     expect(config.port).toBe(9999);
-    expect(config.database).toBe("");
+    expect(config.database).toBe("test_db");
   });
 
   it("uses defaults.database as the database name for the task and pool", () => {
@@ -710,12 +722,130 @@ describe("setupDatabaseTasks", () => {
       expect(getTasks(on)).toHaveProperty("myapp_db:query");
     });
 
+    it("S6: honors an existing expose.dbTaskPrefix when defaultPrefix is not supplied", () => {
+      const on = vi.fn();
+      const config: { expose: Record<string, unknown> } = {
+        expose: { dbTaskPrefix: "custom_" },
+      };
+
+      setupDatabaseTasks(on, config);
+
+      const tasks = getTasks(on);
+      expect(tasks).toHaveProperty("custom_db:getConfig");
+      expect(tasks).toHaveProperty("custom_db:query");
+      expect(tasks).not.toHaveProperty("db:query");
+      expect(config.expose["dbTaskPrefix"]).toBe("custom_");
+    });
+
+    it("S6: explicit defaultPrefix wins over expose.dbTaskPrefix and the snapshot matches registered tasks", () => {
+      const on = vi.fn();
+      const config: { expose: Record<string, unknown> } = {
+        expose: { dbTaskPrefix: "custom_" },
+      };
+
+      setupDatabaseTasks(on, config, { defaultPrefix: "myapp_" });
+
+      const tasks = getTasks(on);
+      expect(tasks).toHaveProperty("myapp_db:getConfig");
+      expect(tasks).toHaveProperty("myapp_db:query");
+      expect(tasks).not.toHaveProperty("custom_db:query");
+      expect(config.expose["dbTaskPrefix"]).toBe("myapp_");
+    });
+
     it("legacy two-arg options still return metadata only", () => {
       const on = vi.fn();
 
       const metadata = setupDatabaseTasks(on, { defaultPrefix: "myapp_" });
 
       expect(metadata).toEqual({ dbTaskPrefix: "myapp_" });
+    });
+  });
+
+  describe("connection resolution (S10)", () => {
+    it("treats empty/whitespace env values as unset so DB_* wins across getConfig, Pool and db:query", async () => {
+      vi.stubEnv("CYPRESS_DB_HOST", "   ");
+      vi.stubEnv("DB_HOST", "fallback.example.test");
+      vi.stubEnv("CYPRESS_DB_PORT", "");
+      vi.stubEnv("DB_PORT", "5555");
+      vi.stubEnv("CYPRESS_DB_NAME", "  ");
+      vi.stubEnv("DB_NAME", "fallback_db");
+      const on = vi.fn();
+
+      setupDatabaseTasks(on);
+
+      const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
+      expect(config).toEqual({
+        host: "fallback.example.test",
+        port: 5555,
+        database: "fallback_db",
+      });
+      expect(mockPoolCtor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: "fallback.example.test",
+          port: 5555,
+          database: "fallback_db",
+        }),
+      );
+      mockPoolQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      const outcome = await (
+        getTasks(on)["db:query"] as (args: Record<string, unknown>) => Promise<unknown>
+      )({ query: "SELECT 1" });
+      expect(outcome).toEqual({ rows: [], rowCount: 0 });
+      expect(mockPoolQuery).toHaveBeenCalledWith("SELECT 1");
+      expect(mockClientCtor).not.toHaveBeenCalled();
+    });
+
+    it("treats empty/whitespace env values as unset so defaults win across getConfig, Pool and db:query", async () => {
+      vi.stubEnv("CYPRESS_DB_HOST", "  ");
+      vi.stubEnv("DB_HOST", "");
+      vi.stubEnv("CYPRESS_DB_PORT", "");
+      vi.stubEnv("DB_PORT", "  ");
+      vi.stubEnv("CYPRESS_DB_NAME", "   ");
+      vi.stubEnv("DB_NAME", "");
+      const on = vi.fn();
+
+      setupDatabaseTasks(on, {
+        defaults: { host: "defaults.example.test", port: 6543, database: "defaults_db" },
+      });
+
+      const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
+      expect(config).toEqual({
+        host: "defaults.example.test",
+        port: 6543,
+        database: "defaults_db",
+      });
+      expect(mockPoolCtor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: "defaults.example.test",
+          port: 6543,
+          database: "defaults_db",
+        }),
+      );
+      mockPoolQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      await (getTasks(on)["db:query"] as (args: Record<string, unknown>) => Promise<unknown>)({
+        query: "SELECT 1",
+      });
+      expect(mockPoolQuery).toHaveBeenCalledWith("SELECT 1");
+      expect(mockClientCtor).not.toHaveBeenCalled();
+    });
+
+    it("db:getConfig returns the effective localhost/5432/test_db fallbacks shared with the Pool and db:query", async () => {
+      const on = vi.fn();
+
+      setupDatabaseTasks(on);
+
+      const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
+      expect(config).toEqual({ host: "localhost", port: 5432, database: "test_db" });
+      expect(mockPoolCtor).toHaveBeenCalledWith(
+        expect.objectContaining({ host: "localhost", port: 5432, database: "test_db" }),
+      );
+      mockPoolQuery.mockResolvedValueOnce({ rows: [{ ok: 1 }], rowCount: 1 });
+      const outcome = await (
+        getTasks(on)["db:query"] as (args: Record<string, unknown>) => Promise<unknown>
+      )({ query: "SELECT 1" });
+      expect(outcome).toEqual({ rows: [{ ok: 1 }], rowCount: 1 });
+      expect(mockPoolQuery).toHaveBeenCalledWith("SELECT 1");
+      expect(mockClientCtor).not.toHaveBeenCalled();
     });
   });
 });
@@ -836,6 +966,14 @@ describe("SSL fail-closed (S3)", () => {
   it("nombra DB_SSL cuando el valor desconocido viene del respaldo", () => {
     vi.stubEnv("DB_SSL", "quizas");
     expect(setupError()).toMatch(/DB_SSL/);
+  });
+
+  it("no ecoa el valor crudo de un CYPRESS_DB_SSL inválido en el error", () => {
+    vi.stubEnv("CYPRESS_DB_SSL", "sk_live_secret_value");
+    const message = setupError();
+    expect(message).toMatch(/CYPRESS_DB_SSL/);
+    expect(message).not.toContain("sk_live_secret_value");
+    expect(message).not.toContain("sk_live");
   });
 
   it("lanza con JSON inválido en vez de continuar sin TLS", () => {
@@ -1126,5 +1264,20 @@ describe(".env loading (#14)", () => {
     await import("./tasks");
 
     expect(loadEnvFileSpy).not.toHaveBeenCalled();
+  });
+});
+
+// -----------------------------------------------------------------------
+// S16: contrato compartido pg-free del envelope de fallo
+// -----------------------------------------------------------------------
+describe("isDbQueryFailure (contrato compartido S16)", () => {
+  it("reconoce sólo envelopes {ok:false, message:string}", () => {
+    expect(isDbQueryFailure({ ok: false, code: "42P01", message: "boom" })).toBe(true);
+    expect(isDbQueryFailure({ ok: false, code: null, message: "" })).toBe(true);
+    expect(isDbQueryFailure({ ok: true, message: "boom" })).toBe(false);
+    expect(isDbQueryFailure({ ok: false })).toBe(false);
+    expect(isDbQueryFailure({ ok: false, message: 42 })).toBe(false);
+    expect(isDbQueryFailure(null)).toBe(false);
+    expect(isDbQueryFailure("boom")).toBe(false);
   });
 });

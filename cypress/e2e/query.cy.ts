@@ -1,48 +1,64 @@
 /**
  * cypress-backend-tool - Prueba de humo (cy.query)
  * ========================================================
- * Requiere .env con CYPRESS_DB_* apuntando a cualquier Postgres (ver .env.example):
- *   CYPRESS_DB_HOST=<tu-host>              # ej: localhost
- *   CYPRESS_DB_PORT=5432
- *   CYPRESS_DB_NAME=<tu-db>
- *   CYPRESS_DB_USER=<tu-user>
- *   CYPRESS_DB_PASSWORD=<tu-password>
- *   CYPRESS_DB_SSL=false                   # true si requiere SSL
+ * Opt-in: requiere `E2E_LIVE=1` y un Postgres accesible configurado en el env
+ * del proceso Node (CYPRESS_DB_* o DB_*); sin endpoint el suite se skippea.
+ * Las credenciales (user/password) NUNCA se leen en el browser vía `cy.env()`:
+ * viven en Node y el override por consulta sólo lleva el endpoint no secreto
+ * (host/port/database) tomado de `Cypress.expose()`.
  * Tablas semilla de ejemplo: users (5 filas) y posts (5 filas). Sin mocks.
  * SSL configurable vía CYPRESS_DB_SSL.
  *
  * Utiliza el helper canónico del plugin vía cypress.config.ts → setupDatabaseTasks.
  * Los tests cubren la ruta de conexión por defecto (sin host/port explícitos) y la ruta con override explícito.
  */
-describe("cypress-backend-tool - Prueba de humo (cy.query)", () => {
+export {};
+
+const LIVE_E2E = Cypress.expose("e2eLive") === true;
+
+function exposedDbOverrides(): { host?: string; port?: number; database?: string } {
+  const host = Cypress.expose("dbHost") as unknown;
+  const port = Cypress.expose("dbPort") as unknown;
+  const database = Cypress.expose("dbDatabase") as unknown;
+  const parsedPort = Number.parseInt(
+    typeof port === "string" || typeof port === "number" ? String(port) : "",
+    10,
+  );
+  return {
+    ...(typeof host === "string" && host.trim() !== "" ? { host } : {}),
+    ...(Number.isFinite(parsedPort) ? { port: parsedPort } : {}),
+    ...(typeof database === "string" && database.trim() !== "" ? { database } : {}),
+  };
+}
+
+const DB_OVERRIDES = exposedDbOverrides();
+const DB_CONFIGURED = Object.keys(DB_OVERRIDES).length > 0;
+const describeDb = LIVE_E2E && DB_CONFIGURED ? describe : describe.skip;
+
+describeDb("cypress-backend-tool - Prueba de humo (cy.query)", () => {
   it("verificación básica Hello World con override de conexión explícito (ruta pg Client)", () => {
     const testQuery = "SELECT 'Hello World' as message, NOW() as timestamp, 42 as number";
-    cy.env(["dbHost", "dbPort", "dbName", "dbUser", "dbPassword"]).then(
-      ({ dbHost, dbPort, dbName, dbUser, dbPassword }) => {
-        cy.query(testQuery, {
-          host: dbHost,
-          port: parseInt(dbPort, 10),
-          database: dbName,
-          user: dbUser,
-          password: dbPassword,
-        }).then((result: any) => {
-          expect(result).to.have.property("rows");
-          expect(result).to.have.property("rowCount");
-          expect(result).to.have.property("duration");
-          expect(result.rows).to.be.an("array").with.lengthOf(1);
-          expect(result.rowCount).to.equal(1);
-          const row = result.rows[0];
-          expect(row).to.have.property("message", "Hello World");
-          expect(row).to.have.property("number", 42);
-          expect(row).to.have.property("timestamp");
-          expect(result.duration).to.be.a("number").and.be.greaterThan(0);
-        });
-      },
-    );
+    cy.query(testQuery, {
+      ...DB_OVERRIDES,
+      // Fuerza el Client dedicado (distinto del timeout por defecto del Pool)
+      // sin enviar credenciales desde el browser: Node resuelve user/password.
+      connectionTimeoutMillis: 5000,
+    }).then((result: any) => {
+      expect(result).to.have.property("rows");
+      expect(result).to.have.property("rowCount");
+      expect(result).to.have.property("duration");
+      expect(result.rows).to.be.an("array").with.lengthOf(1);
+      expect(result.rowCount).to.equal(1);
+      const row = result.rows[0];
+      expect(row).to.have.property("message", "Hello World");
+      expect(row).to.have.property("number", 42);
+      expect(row).to.have.property("timestamp");
+      expect(result.duration).to.be.a("number").and.be.greaterThan(0);
+    });
   });
 
   it("obtiene todos los usuarios vía conexión por defecto (ruta pool) — valida datos semilla", () => {
-    // Conexión por defecto: sin host/port explícitos — pasa por db:getConfig / .env
+    // Conexión por defecto: sin host/port explícitos — usa el snapshot de setupDatabaseTasks / env Node
     cy.query("SELECT * FROM users ORDER BY id").then((result: any) => {
       expect(result).to.have.property("rows");
       expect(result).to.have.property("rowCount");

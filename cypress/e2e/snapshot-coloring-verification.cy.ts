@@ -8,7 +8,11 @@
  * DOM ya coloreado en el MISMO log, por lo que el hover muestra el coloreo.
  */
 
-describe("Snapshot incluye coloreo chai — verificación", () => {
+// S17: spec live (jsonplaceholder). Opt-in con `E2E_LIVE=1`.
+export {};
+const describeLive = Cypress.expose("e2eLive") === true ? describe : describe.skip;
+
+describeLive("Snapshot incluye coloreo chai — verificación", () => {
   it("snapshot contiene line-match tras expect coincidente", () => {
     cy.http("https://jsonplaceholder.typicode.com/users/1").then((response: any) => {
       expect(response.status).to.eq(200);

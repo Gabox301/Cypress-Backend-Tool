@@ -270,7 +270,11 @@ export function registerHttpCommand(): void {
                 size: cyResponse.body ? bodySizeBytes(cyResponse.body) : 0,
                 cookies: cyResponse.cookies || [],
               };
-              attempts.push(response);
+              // S5: snapshot plano por intento — la respuesta final es el mismo
+              // objeto que se devuelve y, al colgarle `attempts`, un push por
+              // referencia la metía dentro de su propio array (ciclo → rompe
+              // JSON.stringify/structuredClone). La copia rompe la identidad.
+              attempts.push({ ...response });
 
               // #1: cy.request sólo falla en 4xx/5xx, así que 3xx NO es un fallo:
               // resuelve, se renderiza (el panel ya etiqueta REDIR) y no reintenta

@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# Cancela corridas viejas del mismo ref salvo en master (ahí se deja terminar).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Check, lint, coverage and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Resolve pinned toolchain from package.json
+        id: toolchain
+        run: |
+          set -euo pipefail
+          echo "node=$(jq -r '.devEngines.runtime.version' package.json)" >> "$GITHUB_OUTPUT"
+          echo "npm=$(jq -r '.devEngines.packageManager.version' package.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: ${{ steps.toolchain.outputs.node }}
+          # Desactivado: setup-node@v7 ejecuta `npm config get cache` con el npm
+          # que trae Node (11.21.3) y ese npm falla EBADDEVENGINES contra el pin
+          # devEngines.packageManager 12.2.3. El cache de ~/.npm se hace aparte.
+          package-manager-cache: false
+
+      - name: Cache npm
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ steps.toolchain.outputs.npm }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-${{ steps.toolchain.outputs.npm }}-
+
+      - name: Pin npm to devEngines.packageManager
+        run: npm install -g "npm@${{ steps.toolchain.outputs.npm }}"
+
+      - name: Cache Cypress binary
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/Cypress
+          key: cypress-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies (downloads Cypress binary on cache miss)
+        run: npm ci --no-audit --no-fund
+
+      - name: Type-check (root + Cypress + Svelte)
+        run: npm run check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests with coverage thresholds
+        run: npm run coverage
+
+      - name: Build library and declarations
+        run: npx --no-install vp build
+
+      - name: Packaging smoke test
+        run: |
+          set -euo pipefail
+          test -f dist/index.js
+          test -f dist/index.d.ts
+          test -f dist/tasks.js
+          test -f dist/tasks.d.ts
+          test -f dist/lib/utils/db-envelope.d.ts
+          npm pack --dry-run --ignore-scripts
+
+  e2e-hermetic:
+    name: E2E hermetic suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: verify
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Resolve pinned toolchain from package.json
+        id: toolchain
+        run: |
+          set -euo pipefail
+          echo "node=$(jq -r '.devEngines.runtime.version' package.json)" >> "$GITHUB_OUTPUT"
+          echo "npm=$(jq -r '.devEngines.packageManager.version' package.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: ${{ steps.toolchain.outputs.node }}
+          # Desactivado: setup-node@v7 ejecuta `npm config get cache` con el npm
+          # que trae Node (11.21.3) y ese npm falla EBADDEVENGINES contra el pin
+          # devEngines.packageManager 12.2.3. El cache de ~/.npm se hace aparte.
+          package-manager-cache: false
+
+      - name: Cache npm
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ steps.toolchain.outputs.npm }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-${{ steps.toolchain.outputs.npm }}-
+
+      - name: Pin npm to devEngines.packageManager
+        run: npm install -g "npm@${{ steps.toolchain.outputs.npm }}"
+
+      - name: Cache Cypress binary
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/Cypress
+          key: cypress-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies (downloads Cypress binary on cache miss)
+        run: npm ci --no-audit --no-fund
+
+      - name: Build plugin
+        run: npx --no-install vp build
+
+      - name: Run hermetic Cypress E2E (default specPattern, live specs excluded)
+        run: npx --no-install cypress run --browser electron

@@ -1,5 +1,7 @@
 /// <reference types="cypress" />
 
+export {};
+
 /**
  * Pruebas E2E de enmascarado de credenciales
  * Cuando hideCredentialsOptions.{tab} es
@@ -11,7 +13,10 @@
  */
 const RP = '[data-testid="request-panel"]';
 
-describe("Enmascaramiento de Credenciales", () => {
+// S17: spec live (jsonplaceholder). Opt-in con `E2E_LIVE=1`.
+const describeLive = Cypress.expose("e2eLive") === true ? describe : describe.skip;
+
+describeLive("Enmascaramiento de Credenciales", () => {
   const BASE_URL = "https://jsonplaceholder.typicode.com/posts/1";
 
   afterEach(() => {

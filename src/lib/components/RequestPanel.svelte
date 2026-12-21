@@ -70,7 +70,7 @@
     if (!displayRequest || selectedTab !== 'curl') return '';
     const headersPart = displayRequest.headers
       ? Object.entries(displayRequest.headers)
-          .map(([k, v]) => `-H "${k}: ${v}"`)
+          .map(([k, v]) => `-H ${shellQuote(`${k}: ${v}`)}`)
           .join(' \\\n     ')
       : '';
     const authPart = displayRequest.auth
@@ -97,7 +97,10 @@
   {#if request}
     <div class="tabs-bar">
       {#each tabs as tab (tab.id)}
-        <button class="tab-btn" class:active={selectedTab === tab.id} onclick={() => handleTabChange(tab.id)}>
+        <button
+          class={['tab-btn', { active: selectedTab === tab.id }]}
+          onclick={() => handleTabChange(tab.id)}
+        >
           {tab.label}
         </button>
       {/each}

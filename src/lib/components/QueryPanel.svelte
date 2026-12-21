@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatDuration } from '$lib/utils/format';
+  import { SvelteSet } from 'svelte/reactivity';
   import { REDACTED_VALUE, redactErrorMessage, redactValue } from '$lib/utils/redaction';
   interface Props {
     query: string;
@@ -50,6 +51,15 @@
     if (tables.length <= 2) return tableLabel ?? '';
     return `Tables: ${tables.join(', ')}`;
   });
+  const INITIAL_ROW_LIMIT = 200;
+  let visibleRowLimit = $state(INITIAL_ROW_LIMIT);
+  let lastRowsSource: unknown[] | undefined;
+  $effect(() => {
+    // Reinicia la ventana visible cuando cambia el conjunto de resultados.
+    if (displayRows === lastRowsSource) return;
+    lastRowsSource = displayRows;
+    visibleRowLimit = INITIAL_ROW_LIMIT;
+  });
   let tableRows = $derived.by(() => {
     if (displayRows.length === 0) return [];
     if (typeof displayRows[0] !== 'object' || displayRows[0] === null) {
@@ -58,13 +68,29 @@
     return displayRows as Record<string, unknown>[];
   });
   let columns = $derived.by(() => {
-    if (displayRows.length === 0) return [];
-    if (typeof displayRows[0] !== 'object' || displayRows[0] === null) {
-      return ['value'];
+    if (tableRows.length === 0) return [];
+    const seen = new SvelteSet<string>();
+    const cols: string[] = [];
+    for (const row of tableRows) {
+      if (typeof row !== 'object' || row === null) continue;
+      for (const key of Object.keys(row as Record<string, unknown>)) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cols.push(key);
+      }
     }
-    return Object.keys(displayRows[0] as Record<string, unknown>);
+    return cols;
   });
+  let visibleRows = $derived(tableRows.slice(0, visibleRowLimit));
+  let hasMoreRows = $derived(tableRows.length > visibleRows.length);
+  function showMoreRows() {
+    visibleRowLimit += INITIAL_ROW_LIMIT;
+  }
+  function showAllRows() {
+    visibleRowLimit = tableRows.length;
+  }
   function getCellValue(row: unknown, col: string): string {
+    if (row === null || typeof row !== 'object') return '';
     const obj = row as Record<string, unknown>;
     return obj[col] !== undefined ? String(obj[col]) : '';
   }
@@ -114,7 +140,7 @@
                 </tr>
               </thead>
               <tbody>
-                {#each tableRows as row, rowIdx (rowIdx)}
+                {#each visibleRows as row, rowIdx (rowIdx)}
                   <tr>
                     {#each columns as col (col)}
                       <td>{getCellValue(row, col)}</td>
@@ -124,6 +150,13 @@
               </tbody>
             </table>
           </div>
+          {#if hasMoreRows}
+            <div class="pagination-bar">
+              <span class="pagination-info">Showing {visibleRows.length} of {tableRows.length} rows</span>
+              <button type="button" class="pagination-btn" onclick={showMoreRows}>Show more</button>
+              <button type="button" class="pagination-btn" onclick={showAllRows}>Show all</button>
+            </div>
+          {/if}
         {:else}
           <div class="empty-result">(no rows returned)</div>
         {/if}
@@ -346,6 +379,32 @@
   }
   .results-table tbody tr:hover td {
     background: rgba(255, 255, 255, 0.02);
+  }
+  .pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .pagination-info {
+    color: rgba(148, 163, 184, 0.6);
+    font-size: 10.5px;
+    margin-right: auto;
+  }
+  .pagination-btn {
+    padding: 3px 10px;
+    font-size: 10.5px;
+    font-weight: 600;
+    font-family: inherit;
+    color: #22d3ee;
+    background: rgba(34, 211, 238, 0.08);
+    border: 1px solid rgba(34, 211, 238, 0.2);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .pagination-btn:hover {
+    background: rgba(34, 211, 238, 0.16);
   }
   .error-block {
     display: flex;

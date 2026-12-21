@@ -30,12 +30,12 @@ Cypress plugin for HTTP API testing and PostgreSQL database queries with an inte
 ## Stack
 
 - **Svelte 5** with runes (`$state`, `$derived.by`, `$effect`, `$props`) — 100% runes, `svelte.config.js: { runes: true }` and `vite.config.ts` aligned. No `onMount`, no `$:` or legacy `svelte/store`.
-- **Vite+ 1.8** (VoidZero unified toolchain: Vite 8, Vitest 5, Oxlint, Oxfmt) + `@sveltejs/vite-plugin-svelte 7` and `vite-plugin-dts` for library build (`dist/index.js` + `dist/tasks.js`).
-- **TypeScript 6** and `vp check` (format + lint + types, 0 errors, 0 warnings); `eslint-plugin-svelte` as lint plugin.
+- **Vite+ 1.11.1** (VoidZero unified toolchain: `vite-plus-core` 8.4.4001 / Vite 8, Vitest 5.1.2, Oxlint, Oxfmt) + `@sveltejs/vite-plugin-svelte` 7 and `vite-plugin-dts` for library build (`dist/index.js` + `dist/tasks.js`).
+- **TypeScript 6** (`typescript`) only; type check with `npm run check` (`tsc --noEmit` + `tsc -p cypress/tsconfig.json --noEmit` + `svelte-check`), lint with `vp lint` and `eslint-plugin-svelte` as lint plugin.
 
 ## Requirements
 
-- Node.js >= 24
+- Node.js >= 26 (`engines.node`)
 - Cypress >= 15.10.0
 
 ## Installation
@@ -46,7 +46,7 @@ npm install cypress-backend-tool
 yarn add cypress-backend-tool
 ```
 
-> ESM-only: on Node >= 24 (required), `require("cypress-backend-tool")` also works via native `require(esm)`.
+> ESM-only: on Node >= 26 (required), `require("cypress-backend-tool")` also works via native `require(esm)`.
 
 ## Configuration
 
@@ -68,7 +68,7 @@ The simplest way to configure database tasks is with `setupDatabaseTasks()`, whi
 import { defineConfig } from "cypress";
 import { setupDatabaseTasks } from "cypress-backend-tool/tasks";
 
-process.loadEnvFile(); // loads .env automatically (native Node >=24 loader)
+process.loadEnvFile(); // loads .env automatically (native Node loader)
 
 export default defineConfig({
   e2e: {
@@ -92,7 +92,7 @@ export default defineConfig({
 
 Credentials are configured via environment variables (see [Environment variables](#environment-variables)); the default user and password remain in the Cypress Node process.
 
-`setupDatabaseTasks(on, config)` registers `db:getConfig` and `db:query` and returns the same `config` with a non-secret snapshot merged into `config.expose` (`dbTaskPrefix`, `dbHost`, `dbPort`, `dbDatabase`); `cy.query()` reads it synchronously via `Cypress.expose()`. Existing keys are never overwritten. The legacy no-`config` pattern (`setupDatabaseTasks(on)` + manually merging the returned `{ dbTaskPrefix }` metadata) is still supported, but without the snapshot, queries without `connectionOptions` fail closed with `unknown` instead of guessing an endpoint.
+`setupDatabaseTasks(on, config)` registers `db:getConfig` and `db:query` and returns the same `config` with a non-secret snapshot merged into `config.expose` (`dbTaskPrefix`, `dbHost`, `dbPort`, `dbDatabase`); `cy.query()` reads it synchronously via `Cypress.expose()`. Existing `config.expose` keys are never overwritten except `dbTaskPrefix`, which is normalized to the resolved prefix so it matches the registered tasks. `db:getConfig` stays only for backward compatibility: `cy.query()` no longer calls it. The legacy no-`config` pattern (`setupDatabaseTasks(on)` + manually merging the returned `{ dbTaskPrefix }` metadata) is still supported, but without the snapshot, queries without `connectionOptions` fail closed with `unknown` instead of guessing an endpoint.
 
 The plugin reads DB env vars in Node at setup (snapshot) and at query time (handler). If your credentials live in a root `.env` file, the plugin loads it automatically (`process.loadEnvFile()`, which never overrides already-defined variables).
 
@@ -143,6 +143,8 @@ export default defineConfig({
 });
 ```
 
+> `cy.query()` no longer calls `db:getConfig`: in manual setups expose `dbTaskPrefix`/`dbHost`/`dbPort`/`dbDatabase` in `config.expose`, or pass `connectionOptions` (`host`/`port`/`database`) per query. Without either, the query fails closed. The `db:getConfig` task remains only for backward compatibility.
+
 ### 3. Environment variables
 
 Database credentials are resolved in this order (highest priority first):
@@ -185,7 +187,7 @@ CYPRESS_DB_SSL_CA="-----BEGIN CERTIFICATE-----..."
 
 > For local Postgres without SSL, omit `CYPRESS_DB_SSL` or set `CYPRESS_DB_SSL=false`.
 
-Do not place database credentials in `e2e.env`, `Cypress.expose()`, or values read by `cy.env()`. Keep defaults in Node-side environment variables or `setupDatabaseTasks({ defaults })`; `db:getConfig` returns only non-secret connection metadata.
+Do not place database credentials in `e2e.env`, `Cypress.expose()`, or values read by `cy.env()`. Keep defaults in Node-side environment variables or `setupDatabaseTasks({ defaults })`; the `config.expose` snapshot (`dbTaskPrefix`, `dbHost`, `dbPort`, `dbDatabase`) and `db:getConfig` return only non-secret connection metadata.
 
 ### setupDatabaseTasks() — Options
 
@@ -215,7 +217,7 @@ export default defineConfig({
 });
 ```
 
-The snapshot (`dbTaskPrefix`, `dbHost`, `dbPort`, `dbDatabase`) merges into `config.expose` without overwriting your keys. This keeps `cy.query()` aligned with the registered task names without adding a per-query prefix option.
+The snapshot (`dbTaskPrefix`, `dbHost`, `dbPort`, `dbDatabase`) merges into `config.expose` without overwriting your keys (except `dbTaskPrefix`, which always reflects the resolved prefix of the registered tasks). This keeps `cy.query()` aligned with the registered task names without adding a per-query prefix option.
 
 | Option                             | Type                | Default         | Description                                                 |
 | ---------------------------------- | ------------------- | --------------- | ----------------------------------------------------------- |
@@ -460,11 +462,12 @@ configure({
 
 ### Public API table
 
-| Export                          | Source     | Description                                       |
-| ------------------------------- | ---------- | ------------------------------------------------- |
-| `import 'cypress-backend-tool'` | `index.js` | Auto-init: registers `cy.http()` and `cy.query()` |
-| `{ configure }`                 | `index.js` | Programmatic plugin config override               |
-| `{ setupDatabaseTasks }`        | `tasks.js` | Helper for DB tasks with persistent Pool          |
+| Export                          | Source     | Description                                                               |
+| ------------------------------- | ---------- | ------------------------------------------------------------------------- |
+| `import 'cypress-backend-tool'` | `index.js` | Auto-init: registers `cy.http()` and `cy.query()`                         |
+| `{ configure }`                 | `index.js` | Programmatic plugin config override                                       |
+| `{ createFreshContainer }`      | `index.js` | Returns/creates and mounts the persistent UI container (mainly for tests) |
+| `{ setupDatabaseTasks }`        | `tasks.js` | Helper for DB tasks with persistent Pool                                  |
 
 ## UI Persistence and Colored Snapshots
 
@@ -491,13 +494,13 @@ Failed `cy.http()`/`cy.query()` calls still leave their panel history entry (req
 
 ## DB Credential Isolation
 
-Default database credentials stay in the Cypress Node process. `db:getConfig` returns only the host, port, and database name; `db:query` resolves the default user and password in Node.
+Default database credentials stay in the Cypress Node process. `setupDatabaseTasks(on, config)` — as in `cypress.config.ts` — registers the tasks and merges the non-secret snapshot `{ dbTaskPrefix, dbHost, dbPort, dbDatabase }` into `config.expose`; the user and password are never exposed to the browser. `db:query` resolves default credentials inside Node.
 
-1. `cy.query()` reads safe connection metadata with `cy.task('db:getConfig')`.
-2. It sends the SQL and any explicit `connectionOptions` to `cy.task('db:query')`; defaults are resolved in Node.
+1. `cy.query()` reads the snapshot (`dbTaskPrefix`, `dbHost`, `dbPort`, `dbDatabase`) synchronously via `Cypress.expose()` at execution time.
+2. It sends the SQL, bind values, and explicit `connectionOptions` to `cy.task('{dbTaskPrefix}db:query')`; Node resolves defaults.
 3. Query rows return to Cypress for assertions. The plugin panels and Cypress logs redact query data by default.
 
-Isolation tests verify that the default user and password are not returned by `db:getConfig` or forwarded in `cy.query()` task arguments. Explicit per-query overrides remain supported.
+`db:getConfig` remains registered only for backward compatibility: `cy.query()` no longer calls it. Without a `Cypress.expose()` snapshot or `host`/`port`/`database` in `connectionOptions`, `cy.query()` fails closed (`unknown`) instead of guessing an endpoint. Isolation tests verify that the default user and password are absent from `config.expose`, are not returned by `db:getConfig`, and are not forwarded in `cy.query()` task arguments. Explicit per-query overrides remain supported.
 
 ### Runtime overrides
 
@@ -564,7 +567,7 @@ interface ApiResponse {
   body: unknown;
   duration: number;
   size: number;
-  cookies: Array<{
+  cookies?: Array<{
     name: string;
     value: string;
     domain?: string;
@@ -573,8 +576,12 @@ interface ApiResponse {
     httpOnly?: boolean;
     secure?: boolean;
   }>;
+  attempts?: ApiResponse[];
+  retryCount?: number;
 }
 ```
+
+With `retry` configured, `attempts` stores a flat snapshot per attempt (not referencing the final response, so it is serializable) and `retryCount` is the number of retries; both fields are optional.
 
 ### DbQueryResponse
 
@@ -584,8 +591,11 @@ interface DbQueryResponse {
   rowCount: number;
   duration: number;
   query: string;
+  values?: unknown[];
 }
 ```
+
+`values` preserves the raw bind values when the query received a positional array; it is optional.
 
 ## License
 

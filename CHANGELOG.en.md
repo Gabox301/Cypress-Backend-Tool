@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] - 2026-12-21
+
+### Security
+
+- **Wider error redaction:** covers `Authorization: Bearer …`, JSON sensitive fields, and pg `Key (col)=(val)`; invalid `CYPRESS_DB_SSL` errors no longer echo the raw value.
+- **Fail-closed config and connection:** `configure({ hideCredentials: undefined })` (top-level or nested) no longer disables redaction; `cy.query()` fails closed with no resolvable endpoint (`host`/`port`/`database` or snapshot).
+
+### Fixed
+
+- **Database contracts (`db`):** `db:query` never rejects (args validation and SSL resolution stay inside `try`, always an envelope); a single `dbTaskPrefix` shared by registered tasks and `config.expose`; consistent single connection resolution (empty env = unset) with `idleTimeoutMillis` in `DbConnectionOptions`.
+- **HTTP contracts (`http`):** `attempts` are flat per-attempt snapshots (cycle-free) with a consistent `retryCount`; generated cURL headers are escaped with `shellQuote`.
+- **UI and SQL parser (`ui`, `db`):** CSS scoped to `#cypress-api-plugin-container`; ScrollArea without global error listeners; `EntryRegistry` reconciled when adopting a cloned shell; composite cookie keys and full lookup; 200-row cap with "Show more"; CodeBlock without `data-copy-text` and with a line cap; focus/keyboard-accessible tooltip with reactive portal; test store reset on retries; lexer-based SQL parser with `RECURSIVE` CTE, column lists and balanced parentheses.
+
+### Changed
+
+- **Coverage and dead code:** coverage thresholds (85/75/90/85) excluding tests/setup; shared DB failure envelope; dead exports removed (`DbQueryResult`, `activeTab`, `isLoading`, `createMockCypress`, `DEBUG`).
+- **CI/CD:** `.github/workflows/ci.yml` (PR/push: check, lint, coverage thresholds, build + `npm pack --dry-run` with `dist` artifact checks and hermetic E2E with Node/npm pinned from `devEngines` and Cypress binary cache), `.github/workflows/release.yml` (tag `v*`: validates tag == version, builds and runs `npm publish --provenance` via OIDC trusted publishing + GitHub Release) and weekly Dependabot (npm + GitHub Actions).
+- **Toolchain and docs:** Node >= 26 (`engines.node`), single TypeScript 6 (`typescript`), Vite+ 1.11.1 / Vitest 5.1.2; `svelte-check` wired into `npm run check` (0 errors and 0 warnings; `class:`, `use:` and `{@const}` migrated to Svelte 5 idioms) and `vp check` clean of warnings; README/JSDoc aligned with the real contracts and the `Cypress.expose()` flow.
+
 ## [1.6.0] - 2026-11-24
 
 ### Fixed

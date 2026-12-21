@@ -74,6 +74,46 @@ describe("TitlePanel — visualización de método y URL", () => {
     await fireEvent.mouseEnter(origin);
     expect(screen.queryByText("https://api.example.com/users")).toBeNull();
   });
+
+  it("detecta overflow del origen contra .url-container aunque el span no reporte overflow propio", async () => {
+    render(TitlePanel, {
+      props: { method: "GET", url: "https://very-long-origin.example.com/users" },
+    });
+    const origin = screen.getByText("https://very-long-origin.example.com");
+    const container = document.querySelector(".url-container") as HTMLElement;
+    Object.defineProperty(origin, "scrollWidth", { configurable: true, value: 300 });
+    Object.defineProperty(origin, "clientWidth", { configurable: true, value: 300 });
+    Object.defineProperty(container, "scrollWidth", { configurable: true, value: 300 });
+    Object.defineProperty(container, "clientWidth", { configurable: true, value: 100 });
+    await fireEvent.mouseEnter(origin);
+    expect(screen.getByText("https://very-long-origin.example.com/users")).toBeInTheDocument();
+  });
+
+  it("muestra y oculta el tooltip con foco y blur de teclado", async () => {
+    render(TitlePanel, { props: { method: "GET", url: "https://api.example.com/users/42" } });
+    const path = screen.getByText("/users/42");
+    mockOverflow(path, true);
+    await fireEvent.focus(path);
+    expect(screen.getByText("https://api.example.com/users/42")).toBeInTheDocument();
+    await fireEvent.blur(path);
+    expect(screen.queryByText("https://api.example.com/users/42")).toBeNull();
+  });
+
+  it("asocia el tooltip con aria-describedby y responde a Escape/Enter", async () => {
+    render(TitlePanel, { props: { method: "GET", url: "https://api.example.com/users/42" } });
+    const origin = screen.getByText("https://api.example.com");
+    mockOverflow(origin, true);
+    await fireEvent.focus(origin);
+    const tooltipText = screen.getByText("https://api.example.com/users/42");
+    const describedBy = origin.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toBe(tooltipText);
+    expect(tooltipText.getAttribute("role")).toBe("tooltip");
+    await fireEvent.keyDown(origin, { key: "Escape" });
+    expect(screen.queryByText("https://api.example.com/users/42")).toBeNull();
+    await fireEvent.keyDown(origin, { key: "Enter" });
+    expect(screen.getByText("https://api.example.com/users/42")).toBeInTheDocument();
+  });
 });
 
 // ---------------------------------------------------------------------------

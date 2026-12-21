@@ -86,6 +86,67 @@ describe("SQL-PARSE-02: extractTables — extracción de tablas", () => {
     expect(extractTables("UPDATE orders SET x=1")).toEqual(["orders"]);
   });
 
+  it("SQL-PARSE-02: string con '--' conserva tablas y tipo de consulta", () => {
+    const selectSql = "SELECT '--' AS marker FROM users";
+    expect(extractTables(selectSql)).toEqual(["users"]);
+    expect(extractQueryType(selectSql)).toBe("SELECT");
+
+    const deleteSql = "WITH x AS (SELECT '--' FROM t) DELETE FROM users";
+    expect(extractTables(deleteSql)).toEqual(["users"]);
+    expect(extractQueryType(deleteSql)).toBe("DELETE");
+  });
+
+  it("SQL-PARSE-02: string con '' escapado y '--' conserva la tabla", () => {
+    expect(extractTables("SELECT 'it''s -- ok' AS note FROM users")).toEqual(["users"]);
+  });
+
+  it("SQL-PARSE-02: string con '/*' conserva tablas y tipo de consulta", () => {
+    const selectSql = "SELECT '/*' AS marker FROM users /* real */";
+    expect(extractTables(selectSql)).toEqual(["users"]);
+    expect(extractQueryType(selectSql)).toBe("SELECT");
+
+    const deleteSql = "WITH x AS (SELECT '/*' FROM t) DELETE FROM users /* real */";
+    expect(extractTables(deleteSql)).toEqual(["users"]);
+    expect(extractQueryType(deleteSql)).toBe("DELETE");
+  });
+
+  it("SQL-PARSE-02: identificador entrecomillado con '--' no se trunca como comentario", () => {
+    expect(extractTables('SELECT * FROM "t--x"')).toEqual(["t--x"]);
+    expect(extractQueryType('SELECT * FROM "t--x"')).toBe("SELECT");
+  });
+
+  it("SQL-PARSE-02: ignora strings dollar-quoted con FROM falso y comentarios", () => {
+    expect(extractTables("SELECT $$FROM fake$$ AS body FROM users")).toEqual(["users"]);
+    expect(extractTables("SELECT $tag$FROM fake -- no comment$tag$ FROM users")).toEqual(["users"]);
+  });
+
+  it("SQL-PARSE-02: ignora CTE con RECURSIVE", () => {
+    const sql =
+      "WITH RECURSIVE tree AS (SELECT id FROM nodes UNION ALL SELECT n.id FROM nodes n JOIN tree t ON n.parent_id = t.id) SELECT * FROM tree_result";
+    expect(extractTables(sql)).toEqual(["tree_result"]);
+    expect(extractQueryType(sql)).toBe("SELECT");
+  });
+
+  it("SQL-PARSE-02: ignora CTE con lista de columnas", () => {
+    const sql = "WITH cte(a, b) AS (SELECT x, y FROM t1) SELECT * FROM users";
+    expect(extractTables(sql)).toEqual(["users"]);
+    expect(extractQueryType(sql)).toBe("SELECT");
+  });
+
+  it("SQL-PARSE-02: ignora CTE con paréntesis anidados y subconsultas", () => {
+    const sql =
+      "WITH cte AS (SELECT * FROM t1 WHERE id IN (SELECT id FROM t2) AND EXISTS (SELECT 1 FROM t3)) SELECT * FROM users";
+    expect(extractTables(sql)).toEqual(["users"]);
+    expect(extractQueryType(sql)).toBe("SELECT");
+  });
+
+  it("SQL-PARSE-02: ignora múltiples CTEs con columnas y anidamiento", () => {
+    const sql =
+      "WITH RECURSIVE a(x) AS (SELECT 1), b AS (SELECT * FROM a WHERE x IN (SELECT x FROM t2)) SELECT * FROM users";
+    expect(extractTables(sql)).toEqual(["users"]);
+    expect(extractQueryType(sql)).toBe("SELECT");
+  });
+
   it("SQL-PARSE-02: elimina tablas duplicadas manteniendo orden", () => {
     expect(extractTables("SELECT * FROM users JOIN users ON users.id=users.id")).toEqual(["users"]);
   });
@@ -125,5 +186,11 @@ describe("SQL-PARSE-03: extractQueryType — extracción del tipo de consulta", 
 
   it("SQL-PARSE-03: WITH ... TRUNCATE resuelve tras el CTE", () => {
     expect(extractQueryType("WITH x AS (SELECT 1) TRUNCATE users")).toBe("TRUNCATE");
+  });
+
+  it("SQL-PARSE-03: WITH RECURSIVE resuelve el tipo tras el CTE", () => {
+    expect(extractQueryType("WITH RECURSIVE x AS (SELECT 1) UPDATE users SET x = 1")).toBe(
+      "UPDATE",
+    );
   });
 });

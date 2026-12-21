@@ -3,8 +3,35 @@
  *
  * Valida que múltiples llamadas cy.http() / cy.query() en el mismo test
  * se acumulan correctamente y que el panel de la UI muestra los datos por comando.
+ *
+ * S17: spec live (jsonplaceholder) opt-in con `E2E_LIVE=1`; el test de DB además
+ * se skippea si no hay endpoint configurado en Node (prefijos CYPRESS_DB_ o DB_). Las
+ * credenciales nunca se leen en el browser vía `cy.env()`.
  */
-describe("Persistencia de UI del Runner — E2E", () => {
+export {};
+
+const LIVE_E2E = Cypress.expose("e2eLive") === true;
+const describeLive = LIVE_E2E ? describe : describe.skip;
+
+function exposedDbOverrides(): { host?: string; port?: number; database?: string } {
+  const host = Cypress.expose("dbHost") as unknown;
+  const port = Cypress.expose("dbPort") as unknown;
+  const database = Cypress.expose("dbDatabase") as unknown;
+  const parsedPort = Number.parseInt(
+    typeof port === "string" || typeof port === "number" ? String(port) : "",
+    10,
+  );
+  return {
+    ...(typeof host === "string" && host.trim() !== "" ? { host } : {}),
+    ...(Number.isFinite(parsedPort) ? { port: parsedPort } : {}),
+    ...(typeof database === "string" && database.trim() !== "" ? { database } : {}),
+  };
+}
+
+const DB_OVERRIDES = exposedDbOverrides();
+const DB_CONFIGURED = Object.keys(DB_OVERRIDES).length > 0;
+
+describeLive("Persistencia de UI del Runner — E2E", () => {
   it("dos llamadas cy.http() se acumulan de forma independiente, la segunda tiene el estado correcto", () => {
     // Primera llamada — GET de users
     cy.http({
@@ -26,37 +53,27 @@ describe("Persistencia de UI del Runner — E2E", () => {
     });
   });
 
-  it("cy.http() + cy.query() en el mismo test — los datos de la consulta son independientes", () => {
-    // Llamada a la API
-    cy.http({
-      url: "https://jsonplaceholder.typicode.com/posts/1",
-      method: "GET",
-    }).then((res: any) => {
-      expect(res.status).to.eq(200);
-      expect(res.body).to.have.property("id", 1);
-    });
-    // Consulta de DB (requiere una DB configurada)
-    cy.env(["dbHost", "dbPort", "dbName", "dbUser", "dbPassword"]).then(
-      ({ dbHost, dbPort, dbName, dbUser, dbPassword }) => {
-        // Omite si la DB no está configurada
-        if (!dbHost) {
-          cy.log("DB not configured — skipping query test");
-          return;
-        }
-        cy.query("SELECT 'persistence-check' as label, 42 as value", {
-          host: dbHost,
-          port: parseInt(dbPort, 10),
-          database: dbName,
-          user: dbUser,
-          password: dbPassword,
-        }).then((result: any) => {
+  (DB_CONFIGURED ? it : it.skip)(
+    "cy.http() + cy.query() en el mismo test — los datos de la consulta son independientes",
+    () => {
+      // Llamada a la API
+      cy.http({
+        url: "https://jsonplaceholder.typicode.com/posts/1",
+        method: "GET",
+      }).then((res: any) => {
+        expect(res.status).to.eq(200);
+        expect(res.body).to.have.property("id", 1);
+      });
+      // Consulta de DB (requiere endpoint configurado; credenciales quedan en Node)
+      cy.query("SELECT 'persistence-check' as label, 42 as value", DB_OVERRIDES).then(
+        (result: any) => {
           expect(result.rows).to.have.length(1);
           expect(result.rows[0]).to.have.property("label", "persistence-check");
           expect(result.rows[0]).to.have.property("value", 42);
-        });
-      },
-    );
-  });
+        },
+      );
+    },
+  );
 
   it("la copia funciona en el DOM vivo del AUT y en un clon tipo snapshot", () => {
     let snapshotClone: HTMLElement | null = null;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ApiResponse } from '$lib/types';
+  import { SvelteMap } from 'svelte/reactivity';
   import {
     formatDuration,
     formatSize,
@@ -74,12 +75,32 @@
   // Cookie names match exactly (case-sensitive), unlike headers: the interceptor
   // records `expect.cookies` keyed by exact cookie name (cookiesArrayToMap /
   // ensureCookiesMap), so lookup here stays exact to mirror that behavior.
-  function getCookieStatus(name: string): 'match' | 'mismatch' | null {
+  type CookieEntry = NonNullable<ApiResponse['cookies']>[number];
+  function cookieIdentity(cookie: Pick<CookieEntry, 'name' | 'domain' | 'path'>): string {
+    return `${cookie.name}|${cookie.domain ?? ''}|${cookie.path ?? ''}`;
+  }
+  let cookieRows = $derived.by(() => {
+    const seen = new SvelteMap<string, number>();
+    return (response?.cookies ?? []).map((cookie) => {
+      const base = cookieIdentity(cookie);
+      const occurrence = seen.get(base) ?? 0;
+      seen.set(base, occurrence + 1);
+      return { cookie, key: occurrence === 0 ? base : `${base}#${occurrence}` };
+    });
+  });
+  function getCookieStatus(cookie: CookieEntry): 'match' | 'mismatch' | null {
     if (!expectedCookies || !rawResponse?.cookies) return null;
-    if (!(name in expectedCookies)) return null;
-    const rawCookie = rawResponse.cookies.find((c) => c.name === name);
+    const identity = cookieIdentity(cookie);
+    const expectedEntry =
+      identity in expectedCookies
+        ? expectedCookies[identity]
+        : cookie.name in expectedCookies
+          ? expectedCookies[cookie.name]
+          : undefined;
+    if (expectedEntry === undefined) return null;
+    const rawCookie = rawResponse.cookies.find((c) => cookieIdentity(c) === identity);
     if (!rawCookie) return null;
-    return String(expectedCookies[name]) === String(rawCookie.value) ? 'match' : 'mismatch';
+    return String(expectedEntry) === String(rawCookie.value) ? 'match' : 'mismatch';
   }
   const statusConfig = $derived.by(() => {
     if (!response) return null;
@@ -215,10 +236,14 @@
     {#if response}
       <div class="cadb-meta-pills">
         <div
-          class="cadb-pill"
-          class:cadb-pill-duration-fast={response.duration < 300}
-          class:cadb-pill-duration-medium={response.duration >= 300 && response.duration < 1000}
-          class:cadb-pill-duration-slow={response.duration >= 1000}
+          class={[
+            'cadb-pill',
+            {
+              'cadb-pill-duration-fast': response.duration < 300,
+              'cadb-pill-duration-medium': response.duration >= 300 && response.duration < 1000,
+              'cadb-pill-duration-slow': response.duration >= 1000,
+            },
+          ]}
           style="--pill-color:{getDurationColor(response.duration)}; --pill-glow:{getDurationGlow(response.duration)};"
         >
           <svg
@@ -291,12 +316,17 @@
       </div>
     {/if}
     <div class="tabs-bar">
-      <button class="tab-btn" class:active={selectedTab === 'body'} onclick={() => (selectedTab = 'body')}>Body</button>
-      <button class="tab-btn" class:active={selectedTab === 'headers'} onclick={() => (selectedTab = 'headers')}
-        >Headers</button
+      <button
+        class={['tab-btn', { active: selectedTab === 'body' }]}
+        onclick={() => (selectedTab = 'body')}>Body</button
       >
-      <button class="tab-btn" class:active={selectedTab === 'cookies'} onclick={() => (selectedTab = 'cookies')}
-        >Cookies</button
+      <button
+        class={['tab-btn', { active: selectedTab === 'headers' }]}
+        onclick={() => (selectedTab = 'headers')}>Headers</button
+      >
+      <button
+        class={['tab-btn', { active: selectedTab === 'cookies' }]}
+        onclick={() => (selectedTab = 'cookies')}>Cookies</button
       >
     </div>
     <div class="content-area">
@@ -305,11 +335,15 @@
       {:else if selectedTab === 'headers'}
         <div class="headers-list">
           {#each Object.entries(response.headers) as [key, value] (key)}
-            {@const headerStatus = getHeaderStatus(key)}
+            {const headerStatus = $derived(getHeaderStatus(key))}
             <div
-              class="header-row"
-              class:header-match={headerStatus === 'match'}
-              class:header-mismatch={headerStatus === 'mismatch'}
+              class={[
+                'header-row',
+                {
+                  'header-match': headerStatus === 'match',
+                  'header-mismatch': headerStatus === 'mismatch',
+                },
+              ]}
             >
               <span class="header-key">{key}</span>
               <span class="header-val">{String(value)}</span>
@@ -324,9 +358,14 @@
                 <tr><th>Nombre</th><th>Valor</th><th>Dominio</th><th>Path</th></tr>
               </thead>
               <tbody>
-                {#each response.cookies as c (c.name)}
-                  {@const cookieStatus = getCookieStatus(c.name)}
-                  <tr class:cookie-match={cookieStatus === 'match'} class:cookie-mismatch={cookieStatus === 'mismatch'}>
+                {#each cookieRows as { cookie: c, key } (key)}
+                  {const cookieStatus = $derived(getCookieStatus(c))}
+                  <tr
+                    class={{
+                      'cookie-match': cookieStatus === 'match',
+                      'cookie-mismatch': cookieStatus === 'mismatch',
+                    }}
+                  >
                     <td class="cookie-name">{c.name}</td>
                     <td class="cookie-val">{c.value}</td>
                     <td class="cookie-meta">{c.domain || '—'}</td>

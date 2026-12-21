@@ -369,4 +369,9 @@ describe("RequestPanel — fidelidad del cURL (#6)", () => {
     const curlText = await renderCurl(makeRequest({ body: undefined }));
     expect(curlText).not.toContain("-d ");
   });
+
+  it("escapa los headers del cURL como palabras shell", async () => {
+    const curlText = await renderCurl(makeRequest({ headers: { "X-Evil": "a\"b$(id)'c" } }));
+    expect(curlText).toContain("-H 'X-Evil: a\"b$(id)'\\''c'");
+  });
 });

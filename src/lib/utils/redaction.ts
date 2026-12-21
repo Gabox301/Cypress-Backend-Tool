@@ -105,19 +105,62 @@ const URL_IN_TEXT = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi;
 const PAIR_IN_TEXT = /([A-Za-z_][\w.-]*)=([^\s&,;]+)/g;
 
 /**
- * Detalle de error en texto libre (R4/#7): un mensaje de driver o de red es
+ * Par `clave: valor` tipo header (con o sin comillas en el valor) dentro de un
+ * mensaje libre. El valor se corta antes del próximo par `clave:` o delimitador
+ * para no tragarse detalles posteriores.
+ */
+const HEADER_PAIR_IN_TEXT =
+  /([A-Za-z_][\w.-]*)([ \t]*:[ \t]*)((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n,;"'{}[\]]+?))(?=\s+[A-Za-z_][\w.-]*[ \t]*:|[\r\n,;"'{}[\]]|$)/g;
+
+/** Par `"clave": valor` dentro de un payload JSON embebido en el mensaje. */
+const JSON_PAIR_IN_TEXT =
+  /"((?:[^"\\]|\\.)*)"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/g;
+
+/** Detalle `Key (columna)=(valor)` de errores de unicidad de PostgreSQL. */
+const PG_KEY_DETAIL = /(\bKey\s*\([^)]*\)\s*=\s*\()[^)]*(\))/g;
+
+/**
+ * Detalle de error en texto libre (R4/#7, S9): un mensaje de driver o de red es
  * opaco, así que no tiene sección `headers`/`auth`/`body`/`query` a la que
  * atarse. Se aplica la política existente de forma conservadora: URLs
  * embebidas pasan por `redactUrl` (userinfo, query y fragment según opciones) y
- * los pares `clave=valor` con clave sensible (`isSensitiveKey`) se enmascaran.
- * El resto del mensaje queda visible: un error sin detalle no es diagnosticable.
+ * en el resto del mensaje se enmascaran los pares `clave=valor`, los pares tipo
+ * header `clave: valor`, los pares `"clave": valor` de JSON embebido y los
+ * detalles `Key (columna)=(valor)` de PostgreSQL cuando la clave es sensible
+ * (`isSensitiveKey`; el detalle de PostgreSQL se enmascara siempre porque el
+ * valor es dato de la fila). El resto del mensaje queda visible: un error sin
+ * detalle no es diagnosticable.
  */
 export function redactErrorMessage(message: string, settings: CredentialRedactionSettings): string {
   if (!settings.hideCredentials) return message;
-  const withUrls = message.replace(URL_IN_TEXT, (token) => redactUrl(token, settings));
-  return withUrls.replace(PAIR_IN_TEXT, (pair, key: string) =>
-    isSensitiveKey(key) ? `${key}=${REDACTED_VALUE}` : pair,
-  );
+
+  const redactFreeText = (text: string): string =>
+    text
+      .replace(
+        PG_KEY_DETAIL,
+        (_match, prefix: string, suffix: string) => `${prefix}${REDACTED_VALUE}${suffix}`,
+      )
+      .replace(JSON_PAIR_IN_TEXT, (match, key: string, separator: string) =>
+        isSensitiveKey(key) ? `"${key}"${separator}"${REDACTED_VALUE}"` : match,
+      )
+      .replace(PAIR_IN_TEXT, (pair, key: string) =>
+        isSensitiveKey(key) ? `${key}=${REDACTED_VALUE}` : pair,
+      )
+      .replace(HEADER_PAIR_IN_TEXT, (match, key: string, separator: string) =>
+        isSensitiveKey(key) ? `${key}${separator}${REDACTED_VALUE}` : match,
+      );
+
+  let result = "";
+  let lastIndex = 0;
+  const urlPattern = new RegExp(URL_IN_TEXT.source, URL_IN_TEXT.flags);
+  let match: RegExpExecArray | null;
+  while ((match = urlPattern.exec(message)) !== null) {
+    result += redactFreeText(message.slice(lastIndex, match.index));
+    result += redactUrl(match[0], settings);
+    lastIndex = match.index + match[0].length;
+  }
+  result += redactFreeText(message.slice(lastIndex));
+  return result;
 }
 
 /**
@@ -176,8 +219,10 @@ export function redactApiRequest<T extends ApiRequest>(
   // Override por request: `redact: false` muestra esta llamada sin enmascarar.
   // La bandera es interna del plugin y se elimina de la proyección.
   if ((request as { redact?: unknown }).redact === false) {
-    const { redact: _omit, ...rest } = request as T & { redact?: unknown };
-    void _omit;
+    // La bandera es interna: se omite la clave (delete sobre copia superficial)
+    // en vez de desestructurarla y silenciar el descarte con `void`.
+    const rest = { ...(request as T & { redact?: unknown }) };
+    delete (rest as { redact?: unknown }).redact;
     return rest as T;
   }
 
@@ -218,8 +263,10 @@ export function redactApiResponse(
     // anidados porque la respuesta final se incluye a sí misma en el array
     // (ciclo directo → recursión infinita) y no aportan nada un nivel abajo.
     attempts: response.attempts?.map((attempt) => {
-      const { attempts: _nested, ...flat } = attempt;
-      void _nested;
+      // Copia plana sin `attempts` anidados: la respuesta con `attempts` adjuntos
+      // no debe recursar al redactar un intento.
+      const flat = { ...attempt };
+      delete (flat as { attempts?: unknown }).attempts;
       return redactApiResponse(flat as ApiResponse, settings) as ApiResponse;
     }),
   };

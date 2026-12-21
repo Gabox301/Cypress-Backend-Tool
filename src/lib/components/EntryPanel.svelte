@@ -36,7 +36,7 @@
 </script>
 
 {#if 'query' in data}
-  {@const db = data as DbQuery}
+  {const db = $derived(data as DbQuery)}
   <div class="single">
     <QueryPanel
       query={db.query}
@@ -51,7 +51,7 @@
     />
   </div>
 {:else}
-  {@const api = data as ApiCall}
+  {const api = $derived(data as ApiCall)}
   <div class="pair">
     <RequestPanel request={api.request} hideCredentials={effectiveHideCredentials} {hideCredentialsOptions} />
     <ResponsePanel

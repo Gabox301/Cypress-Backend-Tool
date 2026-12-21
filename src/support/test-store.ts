@@ -26,24 +26,74 @@ export interface TestStore {
   dbQueries: DbQuery[];
 }
 
-let currentTestId: string | undefined;
+type RunnableState = { id?: string; _currentRetry?: unknown };
+
+let currentTestKey: string | undefined;
 let rawStore: TestStore = { apiCalls: [], dbQueries: [] };
+const projectionKeys = new Map<string, string>();
+
+function activeRunnable(): RunnableState | undefined {
+  return cy.state("runnable") as RunnableState | undefined;
+}
 
 function activeTestId(): string {
-  return cy.state("runnable")?.id || "unknown";
+  return activeRunnable()?.id || "unknown";
+}
+
+function activeRetry(): number {
+  const retry = activeRunnable()?._currentRetry;
+  return typeof retry === "number" ? retry : 0;
+}
+
+function activeTestKey(): string {
+  return `${activeTestId()}#${activeRetry()}`;
+}
+
+function clearWindowProjection(testId: string): void {
+  projectionKeys.delete(testId);
+  const win = cy.state("window") as Window | undefined;
+  const bucket = win?.__cypress_backend_tool__;
+  if (bucket) delete bucket[testId];
+}
+
+/**
+ * Sincroniza el store crudo con la ejecución activa. La clave incluye el intento
+ * (`_currentRetry`): Cypress reusa el `id` del runnable en un retry, así que
+ * comparar sólo el id arrastraba el historial del intento fallido.
+ */
+function syncActiveTest(): void {
+  const testKey = activeTestKey();
+  if (testKey !== currentTestKey) {
+    currentTestKey = testKey;
+    rawStore = { apiCalls: [], dbQueries: [] };
+    const testId = activeTestId();
+    const seenKey = projectionKeys.get(testId);
+    // Mismo id con otro intento = retry: la proyección debe arrancar limpia.
+    // Un id nuevo conserva el comportamiento previo (bucket propio por id).
+    if (seenKey !== undefined && seenKey !== testKey) {
+      clearWindowProjection(testId);
+    }
+  }
 }
 
 /**
  * Store crudo del test en curso (ámbito del spec). Nunca se publica en `window`.
- * Se recrea al cambiar de test para no arrastrar entradas entre tests.
+ * Se recrea al cambiar de test o de intento (retry) para no arrastrar entradas.
  */
 export function getTestStore(): TestStore {
-  const testId = activeTestId();
-  if (testId !== currentTestId) {
-    currentTestId = testId;
-    rawStore = { apiCalls: [], dbQueries: [] };
-  }
+  syncActiveTest();
   return rawStore;
+}
+
+/**
+ * Reinicia el store crudo y la proyección de `window` del test activo. El
+ * `beforeEach` de hooks.ts lo llama junto con los stores de UI para que cada
+ * test (y cada retry) arranque limpio.
+ */
+export function resetTestStore(): void {
+  currentTestKey = activeTestKey();
+  rawStore = { apiCalls: [], dbQueries: [] };
+  clearWindowProjection(activeTestId());
 }
 
 /**
@@ -56,7 +106,9 @@ function windowProjection(): TestStore {
     win.__cypress_backend_tool__ = {};
   }
   const testId = activeTestId();
-  if (!win.__cypress_backend_tool__[testId]) {
+  const testKey = activeTestKey();
+  if (projectionKeys.get(testId) !== testKey || !win.__cypress_backend_tool__[testId]) {
+    projectionKeys.set(testId, testKey);
     win.__cypress_backend_tool__[testId] = { apiCalls: [], dbQueries: [] };
   }
   return win.__cypress_backend_tool__[testId];

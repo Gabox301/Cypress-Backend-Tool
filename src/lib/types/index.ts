@@ -67,13 +67,6 @@ export interface CypressApiPluginConfig {
   CYPRESS_PLUGIN_DEBUG: boolean;
 }
 
-export interface DbQueryResult {
-  rows: unknown[];
-  rowCount: number;
-  duration: number;
-  fields: Array<{ name: string; dataTypeID: number }>;
-}
-
 export interface DbQueryDisplayData {
   query: string;
   rows: unknown[];

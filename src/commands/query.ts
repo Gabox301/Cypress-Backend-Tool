@@ -1,49 +1,35 @@
 import { addDbQuery } from "$lib/stores.svelte";
 import type { DbQuery } from "$lib/types";
+import { isDbQueryFailure, type DbQueryFailure } from "$lib/utils/db-envelope";
 import { newCallId, nowMs } from "$lib/utils/metrics";
 import { REDACTED_VALUE, redactValue } from "$lib/utils/redaction";
 import { reserveCallPlaceholder } from "../support/command-ui";
 import { logDebug } from "../support/debug";
 import { readPluginConfig } from "../support/plugin-config";
 import type { DbConnectionOptions, DbQueryResponse, DbTaskResult } from "../support/plugin-types";
-// #5 (S3): el envelope de fallo lo define el handler Node; acá sólo se importa
-// el TIPO (erased en build), nunca el módulo, que arrastra `pg`.
-import type { DbQueryFailure } from "../node/tasks";
 import { showDbQueryUi } from "../support/plugin-ui";
 import { recordDbQuery } from "../support/test-store";
 
 /** Bounded del valor inválido en el Error lanzado (#6); el panel no se trunca. */
 const MAX_THROWN_RECEIVED_CHARS = 500;
 
-/** Claves que identifican intención de conexión en las overrides por consulta (#4). */
-const CONNECTION_KEYS = ["host", "port", "database", "user", "password"] as const;
+/** Claves de endpoint que identifican conexión en las overrides por consulta (#4/S11). */
+const ENDPOINT_KEYS = ["host", "port", "database"] as const;
 
 /** `''`, `null` y `undefined` cuentan como ausentes: no identifican un endpoint. */
 function valueMissing(value: unknown): boolean {
   return value === undefined || value === null || value === "";
 }
 
-/** #4: `cy.query(sql, {})` no es intención de conexión; alguna clave real sí lo es. */
-function connectionOptionsHaveKeys(options: DbConnectionOptions | undefined): boolean {
+/**
+ * #4/S11: `cy.query(sql, {})` no es intención de conexión; sólo host/port/database
+ * identifican un endpoint. `user`/`password` son credenciales y por sí solas no
+ * dicen a qué servidor conectarse.
+ */
+function connectionOptionsHaveEndpointKey(options: DbConnectionOptions | undefined): boolean {
   if (options === undefined || options === null) return false;
   const record = options as Record<string, unknown>;
-  return CONNECTION_KEYS.some((key) => !valueMissing(record[key]));
-}
-
-/**
- * #5 (S3): `db:query` NUNCA rechaza — el fallo de pg llega como envelope
- * `{ok:false, code, message}` en el valor resuelto, porque un Chainable de
- * Cypress no tiene reject handler (`then(fn, options)` descarta el segundo
- * callback) y el detalle de pg se escapaba crudo. El predicado se replica acá
- * porque importar el módulo Node arrastraría `pg` al bundle del browser.
- */
-function isDbQueryFailure(value: unknown): value is DbQueryFailure {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as { ok?: unknown }).ok === false &&
-    typeof (value as { message?: unknown }).message === "string"
-  );
+  return ENDPOINT_KEYS.some((key) => !valueMissing(record[key]));
 }
 
 /**
@@ -168,16 +154,16 @@ export function registerQueryCommand(): void {
       // cerrado en vez de consultar localhost en silencio.
       const snapshotAbsent =
         valueMissing(exposedHost) && valueMissing(exposedPort) && valueMissing(exposedDatabase);
-      // #4: un objeto de overrides sin claves de conexión (`{}`, `{log:false}`) no
-      // expresa intención; sólo host/port/database/user/password lo hacen. Partial
-      // con host vale como intención (se resuelve por segmento).
-      if (!connectionOptionsHaveKeys(connectionOptions) && snapshotAbsent) {
-        // Sync-degraded (ex D1): no per-query overrides and no setup snapshot,
-        // so the real endpoint is unknown — fail closed with the 'unknown'
-        // sentinel instead of silently querying the local fallbacks.
+      // #4: un objeto de overrides sin claves de endpoint (`{}`, `{log:false}`,
+      // `{user,password}`) no identifica un endpoint; sólo host/port/database lo hacen.
+      // Partial con host vale como intención (se resuelve por segmento).
+      if (!connectionOptionsHaveEndpointKey(connectionOptions) && snapshotAbsent) {
+        // Sync-degraded (ex D1): no per-query endpoint overrides and no setup
+        // snapshot, so the real endpoint is unknown — fail closed with the
+        // 'unknown' sentinel instead of silently querying the local fallbacks.
         const reason =
           `database connection is unknown: no connection details in per-query ` +
-          `connectionOptions (host/port/database/user/password) and no ` +
+          `connectionOptions (host/port/database) and no ` +
           `setupDatabaseTasks(on, config) expose snapshot (dbHost/dbPort/dbDatabase)`;
         // S4: el panel conserva el detalle crudo (query incluida) para
         // diagnóstico y aserciones; el Error lanzado es el canal CI/AUT

@@ -6,7 +6,11 @@
  * - 🔴 Rojo (.line-mismatch): Mismatch cuando el valor esperado difiere
  * - 🟡 Amarillo (.line-nullish): Clave con valor null o undefined no comparable
  */
-describe("cypress-backend-tool — Coloreado de Expect en el Panel de Respuesta", () => {
+// S17: spec live (jsonplaceholder). Opt-in con `E2E_LIVE=1`.
+export {};
+const describeLive = Cypress.expose("e2eLive") === true ? describe : describe.skip;
+
+describeLive("cypress-backend-tool — Coloreado de Expect en el Panel de Respuesta", () => {
   it("1. Petición con Chai assertions coincidentes (Verde)", () => {
     cy.http("https://jsonplaceholder.typicode.com/users/1").then((response: any) => {
       // Las aserciones estándar de Chai colorean automáticamente la UI
