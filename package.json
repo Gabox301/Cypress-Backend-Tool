@@ -39,7 +39,7 @@
   },
   "scripts": {
     "build": "npm run check && npm run lint && npm run unit && vp build",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc -p cypress/tsconfig.json --noEmit",
     "lint": "vp lint .",
     "test": "npm run build && cypress run",
     "unit": "vp test run",
@@ -66,7 +66,6 @@
     "globals": "^17.15.0",
     "jsdom": "^31.3.0",
     "svelte": "^5.63.0",
-    "typescript": "^6.0.3",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
     "vite-plugin-dts": "^5.1.2",
     "vite-plus": "1.11.1",

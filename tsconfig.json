@@ -4,6 +4,9 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
@@ -13,7 +16,14 @@
     },
     "types": ["cypress", "node", "vitest/globals"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "src/**/*.test.ts"],
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "src/**/*.test.ts",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "cypress.config.ts"
+  ],
   "exclude": [
     "dist",
     "node_modules",

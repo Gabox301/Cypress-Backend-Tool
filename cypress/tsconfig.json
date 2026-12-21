@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["cypress", "node"]
   },
-  "include": ["**/*.ts", "../cypress.config.ts"]
+  "include": ["**/*.ts", "../cypress.config.ts", "../src/support/cypress-augment.ts"]
 }
