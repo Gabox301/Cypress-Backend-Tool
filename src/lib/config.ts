@@ -66,7 +66,9 @@ export function mergeConfig(
 
 /**
  * Establece overrides de configuración programáticos que tienen precedencia sobre
- * los valores de Cypress.expose(). Llama en `setupNodeEvents` o `beforeEach`.
+ * los valores de Cypress.expose(). Llama en el contexto browser/spec (support file,
+ * `beforeEach` o spec). NO funciona en `setupNodeEvents`: corre en Node en una
+ * instancia de módulo separada y el override no llega al bundle del navegador.
  *
  * @example
  * ```ts
