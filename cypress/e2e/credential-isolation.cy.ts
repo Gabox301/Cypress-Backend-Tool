@@ -54,8 +54,12 @@ describe("Aislamiento de Credenciales", () => {
         .filter((key) => /^db/i.test(key))
         .sort();
       expect(dbKeys).to.deep.equal(["dbDatabase", "dbHost", "dbPort", "dbTaskPrefix"]);
+      // `hideCredentials` es la bandera booleana de configuración del plugin,
+      // no un secreto: se excluye del patrón de claves sensibles.
       expect(
-        Object.keys(exposed).filter((key) => /(user|pass|secret|cred)/i.test(key)),
+        Object.keys(exposed)
+          .filter((key) => /(user|pass|secret|cred)/i.test(key))
+          .filter((key) => key !== "hideCredentials"),
       ).to.deep.equal([]);
 
       expect(Cypress.expose("dbHost")).to.be.a("string");
