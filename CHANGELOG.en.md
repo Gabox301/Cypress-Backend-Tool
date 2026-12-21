@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **Coverage and dead code:** coverage thresholds (85/75/90/85) excluding tests/setup; shared DB failure envelope; dead exports removed (`DbQueryResult`, `activeTab`, `isLoading`, `createMockCypress`, `DEBUG`).
+- **CI/CD:** `.github/workflows/ci.yml` (PR/push: check, lint, coverage thresholds, build + `npm pack --dry-run` with `dist` artifact checks and hermetic E2E with Node/npm pinned from `devEngines` and Cypress binary cache), `.github/workflows/release.yml` (tag `v*`: validates tag == version, builds and runs `npm publish --provenance` via OIDC trusted publishing + GitHub Release) and weekly Dependabot (npm + GitHub Actions).
 - **Toolchain and docs:** Node >= 26 (`engines.node`), single TypeScript 6 (`typescript`), Vite+ 1.11.1 / Vitest 5.1.2; `svelte-check` wired into `npm run check` (0 errors and 0 warnings; `class:`, `use:` and `{@const}` migrated to Svelte 5 idioms) and `vp check` clean of warnings; README/JSDoc aligned with the real contracts and the `Cypress.expose()` flow.
 
 ## [1.6.0] - 2026-11-24

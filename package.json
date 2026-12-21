@@ -16,7 +16,7 @@
   "author": "Gabriel Ortega <https://github.com/Gabox301>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Gabox301/cypress-backend-tool.git"
+    "url": "git+https://github.com/Gabox301/Cypress-Backend-Tool.git"
   },
   "files": [
     "dist"

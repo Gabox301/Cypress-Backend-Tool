@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Trusted publishing (OIDC) para npm + creación del GitHub Release.
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    name: Verify, publish to npm with provenance, create GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve pinned toolchain from package.json
+        id: toolchain
+        run: |
+          set -euo pipefail
+          echo "node=$(jq -r '.devEngines.runtime.version' package.json)" >> "$GITHUB_OUTPUT"
+          echo "npm=$(jq -r '.devEngines.packageManager.version' package.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.toolchain.outputs.node }}
+          cache: npm
+
+      - name: Pin npm to devEngines.packageManager (>= 11.5.1 for OIDC trusted publishing)
+        run: npm install -g "npm@${{ steps.toolchain.outputs.npm }}"
+
+      - name: Verify tag matches package.json version
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $PKG"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Checks, lint, unit tests and build
+        run: npm run build
+
+      - name: Publish with provenance (npm trusted publishing via OIDC)
+        run: npm publish --provenance --access public
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
