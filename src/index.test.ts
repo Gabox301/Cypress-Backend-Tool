@@ -8,7 +8,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DbConnectionOptions } from "./support/plugin-types";
-import { getTestStore } from "./support/test-store";
+import type { ApiCall, DbQuery } from "$lib/types";
+import { getTestStore, recordApiCall, recordDbQuery } from "./support/test-store";
 
 // ---------------------------------------------------------------------------
 // Fábricas de mocks (hoisted — disponibles antes de la importación del módulo)
@@ -2832,5 +2833,160 @@ describe("#4 — AUT window sólo recibe proyecciones redactadas", () => {
     expect(JSON.stringify(windowApiHistory().at(-1))).not.toContain(SECRET);
     const raw = getTestStore().apiCalls.at(-1) as unknown as Record<string, any>;
     expect(raw.request.body).toEqual({ password: SECRET });
+  });
+});
+
+// ===========================================================================
+// S12 — Cypress reusa el id del runnable en reintentos: el test store crudo y
+// la proyección de `window` deben arrancar limpios en cada intento.
+// ===========================================================================
+describe("S12 — test-store se resetea en retries y en beforeEach", () => {
+  let apiCallsStore: unknown[];
+  let dbQueriesStore: unknown[];
+  let addApiStore: (call: ApiCall) => void;
+  let addDbStore: (query: DbQuery) => void;
+  let clearApiStore: () => void;
+  let clearDbStore: () => void;
+
+  beforeAll(async () => {
+    await import("./index");
+    const stores = await import("./lib/stores.svelte");
+    apiCallsStore = stores.apiCalls as unknown[];
+    dbQueriesStore = stores.dbQueries as unknown[];
+    addApiStore = stores.addApiCall;
+    addDbStore = stores.addDbQuery;
+    clearApiStore = stores.clearApiCalls;
+    clearDbStore = stores.clearDbQueries;
+  });
+
+  beforeEach(() => {
+    clearApiStore();
+    clearDbStore();
+    delete (window as unknown as { __cypress_backend_tool__?: Record<string, unknown> })
+      .__cypress_backend_tool__;
+    setRunnable("test-s12-default", 0);
+  });
+
+  function setRunnable(id: string, retry?: number): void {
+    const runnable = retry === undefined ? { id } : { id, _currentRetry: retry };
+    cyStateMock.mockImplementation((key: string) => {
+      if (key === "window") return window;
+      if (key === "document") return document;
+      if (key === "runnable") return runnable;
+      return undefined;
+    });
+  }
+
+  function apiCall(id: string): ApiCall {
+    return {
+      id,
+      request: { url: "https://api.example.test/s12", method: "GET" },
+      response: {
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        body: { ok: true },
+        duration: 1,
+        size: 10,
+        cookies: [],
+      },
+      timestamp: Date.now(),
+    } as ApiCall;
+  }
+
+  function dbQuery(id: string): DbQuery {
+    return {
+      id,
+      connectionId: "conn-s12",
+      query: `SELECT '${id}'`,
+      result: [{ id }],
+      duration: 1,
+      timestamp: Date.now(),
+    };
+  }
+
+  function windowBucket(testId: string): { apiCalls: unknown[]; dbQueries: unknown[] } | undefined {
+    const win = window as unknown as {
+      __cypress_backend_tool__?: Record<string, { apiCalls: unknown[]; dbQueries: unknown[] }>;
+    };
+    return win.__cypress_backend_tool__?.[testId];
+  }
+
+  it("S12: un retry con el mismo id y _currentRetry incrementado arranca crudo y proyección vacíos", () => {
+    setRunnable("s12-retry", 0);
+    recordApiCall(apiCall("call-attempt-0"));
+    recordDbQuery(dbQuery("query-attempt-0"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().dbQueries).toHaveLength(1);
+    expect(windowBucket("s12-retry")?.apiCalls).toHaveLength(1);
+    expect(windowBucket("s12-retry")?.dbQueries).toHaveLength(1);
+
+    setRunnable("s12-retry", 1);
+    expect(getTestStore().apiCalls).toEqual([]);
+    expect(getTestStore().dbQueries).toEqual([]);
+    expect(windowBucket("s12-retry")?.apiCalls ?? []).toEqual([]);
+    expect(windowBucket("s12-retry")?.dbQueries ?? []).toEqual([]);
+
+    recordApiCall(apiCall("call-attempt-1"));
+    recordDbQuery(dbQuery("query-attempt-1"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().apiCalls[0]?.id).toBe("call-attempt-1");
+    expect(getTestStore().dbQueries).toHaveLength(1);
+    expect(getTestStore().dbQueries[0]?.id).toBe("query-attempt-1");
+    expect(windowBucket("s12-retry")?.apiCalls).toHaveLength(1);
+    expect(windowBucket("s12-retry")?.dbQueries).toHaveLength(1);
+  });
+
+  it("S12: sin retry el mismo id conserva el historial (comportamiento por defecto)", () => {
+    setRunnable("s12-same");
+    recordApiCall(apiCall("same-a"));
+    recordApiCall(apiCall("same-b"));
+    expect(getTestStore().apiCalls).toHaveLength(2);
+    expect(windowBucket("s12-same")?.apiCalls).toHaveLength(2);
+
+    setRunnable("s12-same", 0);
+    expect(getTestStore().apiCalls).toHaveLength(2);
+    expect(windowBucket("s12-same")?.apiCalls).toHaveLength(2);
+  });
+
+  it("S12: un cambio de id sin retry sigue reiniciando el store crudo", () => {
+    setRunnable("s12-a", 0);
+    recordApiCall(apiCall("id-a"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+
+    setRunnable("s12-b", 0);
+    expect(getTestStore().apiCalls).toEqual([]);
+    expect(getTestStore().dbQueries).toEqual([]);
+    recordApiCall(apiCall("id-b"));
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().apiCalls[0]?.id).toBe("id-b");
+    expect(windowBucket("s12-b")?.apiCalls).toHaveLength(1);
+  });
+
+  it("S12: el cleanup de beforeEach reinicia el test store y su proyección junto con los stores de UI", async () => {
+    const hooks = (await import("./support/hooks")) as unknown as Record<string, unknown>;
+    const cleanup = hooks.runBeforeEachCleanup;
+    expect(typeof cleanup).toBe("function");
+
+    setRunnable("s12-hook", 0);
+    addApiStore(apiCall("ui-call"));
+    addDbStore(dbQuery("ui-query"));
+    recordApiCall(apiCall("raw-call"));
+    recordDbQuery(dbQuery("raw-query"));
+    expect(apiCallsStore).toHaveLength(1);
+    expect(dbQueriesStore).toHaveLength(1);
+    expect(getTestStore().apiCalls).toHaveLength(1);
+    expect(getTestStore().dbQueries).toHaveLength(1);
+    expect(windowBucket("s12-hook")?.apiCalls).toHaveLength(1);
+    expect(windowBucket("s12-hook")?.dbQueries).toHaveLength(1);
+
+    (cleanup as () => void)();
+
+    expect(apiCallsStore).toHaveLength(0);
+    expect(dbQueriesStore).toHaveLength(0);
+    expect(getTestStore().apiCalls).toEqual([]);
+    expect(getTestStore().dbQueries).toEqual([]);
+    expect(windowBucket("s12-hook")?.apiCalls ?? []).toEqual([]);
+    expect(windowBucket("s12-hook")?.dbQueries ?? []).toEqual([]);
   });
 });

@@ -1,12 +1,13 @@
 import { clearApiCalls, clearDbQueries } from "$lib/stores.svelte";
 import { sweepOrphanEntryPlaceholders, teardownPluginUI } from "$lib/ui";
 import { EntryRegistry } from "$lib/ui/entry-registry";
+import { resetTestStore } from "./test-store";
 
 // ============================================
 // Reconexión automática: Cypress destruye el DOM del AUT durante la reproducción
 // de snapshots. Vigila la eliminación del contenedor y recréalo en el siguiente beforeEach.
 // ============================================
-beforeEach(() => {
+export function runBeforeEachCleanup(): void {
   // Limpieza de estado por test. Bajo el testIsolation por defecto (true), Cypress
   // navega el AUT a about:blank antes de CADA test, de modo que el DOM del test
   // anterior — incluida cualquier UI del plugin montada — desaparece y el viewport
@@ -28,6 +29,7 @@ beforeEach(() => {
   EntryRegistry.clear();
   clearApiCalls();
   clearDbQueries();
+  resetTestStore();
   // Guardia de reintento: en un test reintentado, desmonta la UI
   // obsoleta del intento fallido para que el reintento se monte de forma determinista.
   // Se omite cuando _currentRetry no está disponible — el fallback del MutationObserver
@@ -39,4 +41,6 @@ beforeEach(() => {
       .getElementById("cypress-api-plugin-container")
       ?.remove();
   }
-});
+}
+
+beforeEach(runBeforeEachCleanup);
