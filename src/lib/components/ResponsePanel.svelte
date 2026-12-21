@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ApiResponse } from '$lib/types';
+  import { SvelteMap } from 'svelte/reactivity';
   import {
     formatDuration,
     formatSize,
@@ -74,12 +75,32 @@
   // Cookie names match exactly (case-sensitive), unlike headers: the interceptor
   // records `expect.cookies` keyed by exact cookie name (cookiesArrayToMap /
   // ensureCookiesMap), so lookup here stays exact to mirror that behavior.
-  function getCookieStatus(name: string): 'match' | 'mismatch' | null {
+  type CookieEntry = NonNullable<ApiResponse['cookies']>[number];
+  function cookieIdentity(cookie: Pick<CookieEntry, 'name' | 'domain' | 'path'>): string {
+    return `${cookie.name}|${cookie.domain ?? ''}|${cookie.path ?? ''}`;
+  }
+  let cookieRows = $derived.by(() => {
+    const seen = new SvelteMap<string, number>();
+    return (response?.cookies ?? []).map((cookie) => {
+      const base = cookieIdentity(cookie);
+      const occurrence = seen.get(base) ?? 0;
+      seen.set(base, occurrence + 1);
+      return { cookie, key: occurrence === 0 ? base : `${base}#${occurrence}` };
+    });
+  });
+  function getCookieStatus(cookie: CookieEntry): 'match' | 'mismatch' | null {
     if (!expectedCookies || !rawResponse?.cookies) return null;
-    if (!(name in expectedCookies)) return null;
-    const rawCookie = rawResponse.cookies.find((c) => c.name === name);
+    const identity = cookieIdentity(cookie);
+    const expectedEntry =
+      identity in expectedCookies
+        ? expectedCookies[identity]
+        : cookie.name in expectedCookies
+          ? expectedCookies[cookie.name]
+          : undefined;
+    if (expectedEntry === undefined) return null;
+    const rawCookie = rawResponse.cookies.find((c) => cookieIdentity(c) === identity);
     if (!rawCookie) return null;
-    return String(expectedCookies[name]) === String(rawCookie.value) ? 'match' : 'mismatch';
+    return String(expectedEntry) === String(rawCookie.value) ? 'match' : 'mismatch';
   }
   const statusConfig = $derived.by(() => {
     if (!response) return null;
@@ -324,8 +345,8 @@
                 <tr><th>Nombre</th><th>Valor</th><th>Dominio</th><th>Path</th></tr>
               </thead>
               <tbody>
-                {#each response.cookies as c (c.name)}
-                  {@const cookieStatus = getCookieStatus(c.name)}
+                {#each cookieRows as { cookie: c, key } (key)}
+                  {@const cookieStatus = getCookieStatus(c)}
                   <tr class:cookie-match={cookieStatus === 'match'} class:cookie-mismatch={cookieStatus === 'mismatch'}>
                     <td class="cookie-name">{c.name}</td>
                     <td class="cookie-val">{c.value}</td>

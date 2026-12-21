@@ -396,4 +396,58 @@ describe("ResponsePanel — cookie assertion coloring", () => {
     expect(container.querySelector(".cookie-match")).not.toBeNull();
     expect(container.querySelector(".cookie-mismatch")).toBeNull();
   });
+
+  it("renderiza cookies duplicadas por nombre usando identidad compuesta (name|domain|path)", () => {
+    const response = makeResponse({
+      cookies: [
+        { name: "session", value: "first-value", domain: "a.example.test", path: "/" },
+        { name: "session", value: "second-value", domain: "b.example.test", path: "/app" },
+      ],
+    });
+    render(ResponsePanel, {
+      props: {
+        response,
+        hideCredentials: false,
+        expect: { cookies: { session: "second-value" } },
+      },
+    });
+
+    void fireEvent.click(screen.getByText("Cookies"));
+
+    const rows = [...document.querySelectorAll(".cookies-table tbody tr")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("a.example.test");
+    expect(rows[0]?.textContent).toContain("first-value");
+    expect(rows[1]?.textContent).toContain("b.example.test");
+    expect(rows[1]?.textContent).toContain("/app");
+    // El lookup debe comparar la cookie completa: la primera no coincide y la
+    // segunda sí, en lugar de resolver siempre la primera por nombre.
+    expect(rows[0]?.classList.contains("cookie-mismatch")).toBe(true);
+    expect(rows[0]?.classList.contains("cookie-match")).toBe(false);
+    expect(rows[1]?.classList.contains("cookie-match")).toBe(true);
+    expect(rows[1]?.classList.contains("cookie-mismatch")).toBe(false);
+  });
+
+  it("compara la cookie completa cuando la expectativa usa la identidad compuesta", () => {
+    const response = makeResponse({
+      cookies: [
+        { name: "session", value: "first-value", domain: "a.example.test", path: "/" },
+        { name: "session", value: "second-value", domain: "b.example.test", path: "/" },
+      ],
+    });
+    render(ResponsePanel, {
+      props: {
+        response,
+        hideCredentials: false,
+        expect: { cookies: { "session|b.example.test|/": "second-value" } },
+      },
+    });
+
+    void fireEvent.click(screen.getByText("Cookies"));
+
+    const rows = [...document.querySelectorAll(".cookies-table tbody tr")];
+    expect(rows[1]?.classList.contains("cookie-match")).toBe(true);
+    expect(rows[0]?.classList.contains("cookie-match")).toBe(false);
+    expect(rows[0]?.classList.contains("cookie-mismatch")).toBe(false);
+  });
 });

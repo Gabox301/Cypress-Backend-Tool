@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vite-plus/test";
 import QueryPanel from "./QueryPanel.svelte";
 
@@ -92,6 +92,46 @@ describe("QueryPanel — renderizado", () => {
     expect(screen.getByText("true")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
     expect(screen.getByText("null")).toBeInTheDocument();
+  });
+
+  it("deriva las columnas de la unión de claves de todas las filas", () => {
+    render(QueryPanel, {
+      props: makeProps({
+        query: "SELECT * FROM mixed",
+        rows: [{ id: 1 }, { id: 2, name: "Alice" }, { name: "Bob", active: true }],
+        rowCount: 3,
+      }),
+    });
+    expect(screen.getByText("id")).toBeInTheDocument();
+    expect(screen.getByText("name")).toBeInTheDocument();
+    expect(screen.getByText("active")).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("Bob")).toBeInTheDocument();
+  });
+
+  it("limita las filas renderizadas inicialmente y permite mostrar el resto", async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => ({ id: i + 1 }));
+    render(QueryPanel, {
+      props: makeProps({ query: "SELECT id FROM big", rows, rowCount: 250 }),
+    });
+
+    expect(screen.getByText("250 rows")).toBeInTheDocument();
+    const bodyRows = () => [...document.querySelectorAll(".results-table tbody tr")];
+    expect(bodyRows()).toHaveLength(200);
+    expect(bodyRows()[0]?.textContent).toContain("1");
+    expect(bodyRows()[199]?.textContent).toContain("200");
+    expect(
+      bodyRows().some(
+        (row) => row.textContent?.trim() === "201" || row.textContent?.includes("201"),
+      ),
+    ).toBe(false);
+
+    const showMore = screen.getByRole("button", { name: /show more/i });
+    await fireEvent.click(showMore);
+
+    expect(bodyRows()).toHaveLength(250);
+    expect(bodyRows()[249]?.textContent).toContain("250");
+    expect(screen.queryByRole("button", { name: /show more/i })).toBeNull();
   });
 });
 

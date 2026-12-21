@@ -29,15 +29,28 @@
     }
     return { origin: u.origin, path: u.pathname + u.search, full: url };
   });
+  const uid = $props.id();
+  const tooltipId = `title-panel-tooltip-${uid}`;
   let tooltip = $state<{ visible: boolean; text: string; x: number; y: number }>({
     visible: false,
     text: '',
     x: 0,
     y: 0,
   });
-  function handleMouseEnter(text: string, event: MouseEvent) {
-    const target = event.target as HTMLElement;
-    if (target.scrollWidth <= target.clientWidth) return;
+  function hasOverflow(target: HTMLElement): boolean {
+    if (target.scrollWidth > target.clientWidth) return true;
+    const container = target.closest<HTMLElement>('.url-container');
+    if (!container) return false;
+    // El origen tiene flex-shrink:0: su propio scrollWidth nunca refleja el
+    // recorte del contenedor, así que el overflow se mide contra éste.
+    if (container.scrollWidth > container.clientWidth) return true;
+    if (container.clientWidth > 0 && target.scrollWidth > container.clientWidth) return true;
+    const targetRect = target.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    return containerRect.width > 0 && targetRect.right > containerRect.right + 0.5;
+  }
+  function showTooltip(target: HTMLElement) {
+    if (!hasOverflow(target)) return;
     const rect = target.getBoundingClientRect();
     tooltip = {
       visible: true,
@@ -46,10 +59,26 @@
       y: rect.bottom + 4,
     };
   }
-  function handleMouseLeave() {
+  function hideTooltip() {
     tooltip.visible = false;
   }
-  let portalHost: HTMLDivElement | null = null;
+  function handleMouseEnter(event: MouseEvent) {
+    showTooltip(event.currentTarget as HTMLElement);
+  }
+  function handleFocus(event: FocusEvent) {
+    showTooltip(event.currentTarget as HTMLElement);
+  }
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      hideTooltip();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      showTooltip(event.currentTarget as HTMLElement);
+    }
+  }
+  let portalHost = $state<HTMLDivElement | null>(null);
   let rootElement: HTMLDivElement | undefined = $state(undefined);
   let portalStyle = $derived(`left:${tooltip.x}px;top:${tooltip.y}px;`);
   // La UI vive en el document del AUT (iframe) pero el bundle corre en el
@@ -72,19 +101,28 @@
       portalHost = null;
     };
   });
-  function renderPortal(node: HTMLDivElement, visible: boolean, style: string, text: string) {
+  function renderPortal(
+    node: HTMLDivElement,
+    visible: boolean,
+    style: string,
+    text: string,
+    id: string,
+  ) {
     node.replaceChildren();
     if (!visible || !text) return;
     const box = node.ownerDocument.createElement('div');
     box.className = 'custom-tooltip';
+    box.id = id;
+    box.setAttribute('role', 'tooltip');
     const m = /left:(-?\d+(?:\.\d+)?)px;top:(-?\d+(?:\.\d+)?)px;/.exec(style);
     if (m) box.setAttribute('style', `left:${m[1]}px;top:${m[2]}px;`);
     box.textContent = text;
     node.appendChild(box);
   }
   $effect(() => {
-    if (!portalHost) return;
-    renderPortal(portalHost, tooltip.visible, portalStyle, tooltip.text);
+    const host = portalHost;
+    if (!host) return;
+    renderPortal(host, tooltip.visible, portalStyle, tooltip.text, tooltipId);
   });
 </script>
 
@@ -102,21 +140,27 @@
   </span>
   {#if url}
     <div class="url-container">
-      <span
+      <button
+        type="button"
         class="url-origin"
-        role="button"
-        tabindex="0"
         use:registerLiveUrlElement
-        onmouseenter={(e) => handleMouseEnter(urlParts.origin, e)}
-        onmouseleave={handleMouseLeave}>{urlParts.origin}</span
+        aria-describedby={tooltip.visible ? tooltipId : undefined}
+        onmouseenter={handleMouseEnter}
+        onmouseleave={hideTooltip}
+        onfocus={handleFocus}
+        onblur={hideTooltip}
+        onkeydown={handleKeyDown}>{urlParts.origin}</button
       >
-      <span
+      <button
+        type="button"
         class="url-path"
-        role="button"
-        tabindex="0"
         use:registerLiveUrlElement
-        onmouseenter={(e) => handleMouseEnter(urlParts.path, e)}
-        onmouseleave={handleMouseLeave}>{urlParts.path}</span
+        aria-describedby={tooltip.visible ? tooltipId : undefined}
+        onmouseenter={handleMouseEnter}
+        onmouseleave={hideTooltip}
+        onfocus={handleFocus}
+        onblur={hideTooltip}
+        onkeydown={handleKeyDown}>{urlParts.path}</button
       >
     </div>
   {:else}
@@ -161,6 +205,20 @@
     font-family: 'JetBrains Mono', monospace;
     font-size: 12.5px;
     white-space: nowrap;
+  }
+  .url-origin,
+  .url-path {
+    font: inherit;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: default;
+  }
+  .url-origin:focus-visible,
+  .url-path:focus-visible {
+    outline: 1px solid rgba(0, 212, 255, 0.6);
+    outline-offset: 1px;
+    border-radius: 2px;
   }
   .url-origin {
     color: rgba(148, 163, 184, 0.45);
