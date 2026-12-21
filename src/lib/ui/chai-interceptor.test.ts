@@ -308,7 +308,9 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
     // cy.get('@a').then(r => expect(r.body.name).to.eq('Ada'))
     recordAssertionOnApiCall("Ada", "Ada", "Ada");
 
-    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({ name: "Ada" });
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({
+      name: "Ada",
+    });
     vitestExpect(at(apiCalls, 1).expect).toBeUndefined();
   });
 
@@ -339,7 +341,9 @@ describe("chai-interceptor — atribución por llamada (PH2-T2)", () => {
 
     recordAssertionOnApiCall("Bob", "Bob", "Bob");
 
-    vitestExpect((at(apiCalls, 1).expect as Record<string, unknown>)?.body).toEqual({ name: "Bob" });
+    vitestExpect((at(apiCalls, 1).expect as Record<string, unknown>)?.body).toEqual({
+      name: "Bob",
+    });
   });
 
   it("programa el refresh para la atribuida, no para la última", () => {
@@ -416,7 +420,9 @@ describe("chai-interceptor — negación y aserciones fallidas (#13)", () => {
       passed: false,
     });
 
-    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({ name: "Alice" });
+    vitestExpect((at(apiCalls, 0).expect as Record<string, unknown>)?.body).toEqual({
+      name: "Alice",
+    });
   });
 
   it("ruta 6 (header) negada registra el valor observado", () => {

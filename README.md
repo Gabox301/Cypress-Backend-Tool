@@ -461,12 +461,12 @@ configure({
 
 ### Tabla de API pública
 
-| Export                          | Origen     | Descripción                                    |
-| ------------------------------- | ---------- | ---------------------------------------------- |
-| `import 'cypress-backend-tool'` | `index.js` | Auto-init: registra `cy.http()` y `cy.query()` |
-| `{ configure }`                 | `index.js` | Override programático de config del plugin     |
+| Export                          | Origen     | Descripción                                                                    |
+| ------------------------------- | ---------- | ------------------------------------------------------------------------------ |
+| `import 'cypress-backend-tool'` | `index.js` | Auto-init: registra `cy.http()` y `cy.query()`                                 |
+| `{ configure }`                 | `index.js` | Override programático de config del plugin                                     |
 | `{ createFreshContainer }`      | `index.js` | Devuelve/crea y monta el contenedor UI persistente (principalmente para tests) |
-| `{ setupDatabaseTasks }`        | `tasks.js` | Helper para tareas DB con Pool persistente     |
+| `{ setupDatabaseTasks }`        | `tasks.js` | Helper para tareas DB con Pool persistente                                     |
 
 ## Persistencia de UI y Snapshots con Coloreo
 
