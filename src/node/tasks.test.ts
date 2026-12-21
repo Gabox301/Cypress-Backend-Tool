@@ -4,6 +4,7 @@
  * Usa pg.Pool simulado para evitar conexiones de base de datos reales.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { isDbQueryFailure } from "$lib/utils/db-envelope";
 
 // ---------------------------------------------------------------------------
 // Mock de pg.Pool antes de cualquier import.
@@ -53,7 +54,6 @@ vi.mock("pg", () => {
 const loadEnvFileSpy = vi.spyOn(process, "loadEnvFile").mockImplementation(() => {});
 
 let setupDatabaseTasks: typeof import("./tasks").setupDatabaseTasks;
-let isDbQueryFailure: typeof import("./tasks").isDbQueryFailure;
 
 /** Helper para extraer los handlers de tareas del spy on */
 function getTasks(on: ReturnType<typeof vi.fn>): Record<string, unknown> {
@@ -64,7 +64,6 @@ describe("setupDatabaseTasks", () => {
   beforeAll(async () => {
     const mod = await import("./tasks");
     setupDatabaseTasks = mod.setupDatabaseTasks;
-    isDbQueryFailure = mod.isDbQueryFailure;
   });
   beforeEach(() => {
     vi.unstubAllEnvs();
@@ -1265,5 +1264,20 @@ describe(".env loading (#14)", () => {
     await import("./tasks");
 
     expect(loadEnvFileSpy).not.toHaveBeenCalled();
+  });
+});
+
+// -----------------------------------------------------------------------
+// S16: contrato compartido pg-free del envelope de fallo
+// -----------------------------------------------------------------------
+describe("isDbQueryFailure (contrato compartido S16)", () => {
+  it("reconoce sólo envelopes {ok:false, message:string}", () => {
+    expect(isDbQueryFailure({ ok: false, code: "42P01", message: "boom" })).toBe(true);
+    expect(isDbQueryFailure({ ok: false, code: null, message: "" })).toBe(true);
+    expect(isDbQueryFailure({ ok: true, message: "boom" })).toBe(false);
+    expect(isDbQueryFailure({ ok: false })).toBe(false);
+    expect(isDbQueryFailure({ ok: false, message: 42 })).toBe(false);
+    expect(isDbQueryFailure(null)).toBe(false);
+    expect(isDbQueryFailure("boom")).toBe(false);
   });
 });

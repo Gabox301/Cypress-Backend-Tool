@@ -7,6 +7,7 @@
  * mocks deben existir primero.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { dbQueryFailure } from "$lib/utils/db-envelope";
 import type { DbConnectionOptions } from "./support/plugin-types";
 import type { ApiCall, DbQuery } from "$lib/types";
 import { getTestStore, recordApiCall, recordDbQuery } from "./support/test-store";
@@ -95,39 +96,6 @@ function chainable<T>(outcome: Promise<T>) {
     // eslint-disable-next-line unicorn/no-thenable -- doble deliberado: emula el Chainable de Cypress, que es thenable por definición
     then: (onFulfilled: (value: T) => unknown) => outcome.then(onFulfilled),
   } as unknown as Cypress.Chainable<T>;
-}
-
-/**
- * #5 (S3): envelope que devuelve `db:query` ante un fallo de pg — mismo contrato
- * que src/node/tasks.ts, con el SQLSTATE preservado. Los dobles de `cy.task`
- * resuelven esto en vez de rechazar, que es el único camino alcanzable en un
- * runner real.
- */
-function dbQueryFailureEnvelope(err: unknown): {
-  ok: false;
-  code: string | null;
-  message: string;
-} {
-  const code = (err as { code?: unknown } | null | undefined)?.code;
-  const message = dbFailureMessage(err);
-  return {
-    ok: false,
-    code: typeof code === "string" && code.trim() !== "" ? code.trim() : null,
-    message,
-  };
-}
-
-/** Misma proyección que `pgErrorMessage` en src/node/tasks.ts (#16 incluido). */
-function dbFailureMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  try {
-    const json = JSON.stringify(err);
-    if (typeof json === "string") return json;
-  } catch {
-    // Circular/BigInt: mismo literal que el handler Node.
-  }
-  return "unknown error";
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,7 +1086,7 @@ describe("DB failure entries (FCU-02)", () => {
           Promise.resolve(
             options.queryError === undefined
               ? (options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
-              : dbQueryFailureEnvelope(options.queryError),
+              : dbQueryFailure(options.queryError),
           ),
         );
       },
@@ -2292,7 +2260,7 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
         Promise.resolve(
           options.queryError === undefined
             ? (options.queryResult ?? { rows: [{ value: 1 }], rowCount: 1 })
-            : dbQueryFailureEnvelope(options.queryError),
+            : dbQueryFailure(options.queryError),
         ),
       );
     });

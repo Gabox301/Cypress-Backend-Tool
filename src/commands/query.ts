@@ -1,14 +1,12 @@
 import { addDbQuery } from "$lib/stores.svelte";
 import type { DbQuery } from "$lib/types";
+import { isDbQueryFailure, type DbQueryFailure } from "$lib/utils/db-envelope";
 import { newCallId, nowMs } from "$lib/utils/metrics";
 import { REDACTED_VALUE, redactValue } from "$lib/utils/redaction";
 import { reserveCallPlaceholder } from "../support/command-ui";
 import { logDebug } from "../support/debug";
 import { readPluginConfig } from "../support/plugin-config";
 import type { DbConnectionOptions, DbQueryResponse, DbTaskResult } from "../support/plugin-types";
-// #5 (S3): el envelope de fallo lo define el handler Node; acá sólo se importa
-// el TIPO (erased en build), nunca el módulo, que arrastra `pg`.
-import type { DbQueryFailure } from "../node/tasks";
 import { showDbQueryUi } from "../support/plugin-ui";
 import { recordDbQuery } from "../support/test-store";
 
@@ -32,22 +30,6 @@ function connectionOptionsHaveEndpointKey(options: DbConnectionOptions | undefin
   if (options === undefined || options === null) return false;
   const record = options as Record<string, unknown>;
   return ENDPOINT_KEYS.some((key) => !valueMissing(record[key]));
-}
-
-/**
- * #5 (S3): `db:query` NUNCA rechaza — el fallo de pg llega como envelope
- * `{ok:false, code, message}` en el valor resuelto, porque un Chainable de
- * Cypress no tiene reject handler (`then(fn, options)` descarta el segundo
- * callback) y el detalle de pg se escapaba crudo. El predicado se replica acá
- * porque importar el módulo Node arrastraría `pg` al bundle del browser.
- */
-function isDbQueryFailure(value: unknown): value is DbQueryFailure {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as { ok?: unknown }).ok === false &&
-    typeof (value as { message?: unknown }).message === "string"
-  );
 }
 
 /**

@@ -305,3 +305,11 @@ describe("stores — cota de entradas (PH3-T5)", () => {
     expect(apiCalls.map((c) => c.id)).toEqual(["only"]);
   });
 });
+
+describe("stores — sin estado muerto (S16)", () => {
+  it("no exporta activeTab ni isLoading", async () => {
+    const mod = await import("./stores.svelte");
+    expect("activeTab" in mod).toBe(false);
+    expect("isLoading" in mod).toBe(false);
+  });
+});
