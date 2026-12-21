@@ -110,7 +110,7 @@ const PAIR_IN_TEXT = /([A-Za-z_][\w.-]*)=([^\s&,;]+)/g;
  * para no tragarse detalles posteriores.
  */
 const HEADER_PAIR_IN_TEXT =
-  /([A-Za-z_][\w.-]*)([ \t]*:[ \t]*)((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n,;"'{}\[\]]+?))(?=\s+[A-Za-z_][\w.-]*[ \t]*:|[\r\n,;"'{}\[\]]|$)/g;
+  /([A-Za-z_][\w.-]*)([ \t]*:[ \t]*)((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n,;"'{}[\]]+?))(?=\s+[A-Za-z_][\w.-]*[ \t]*:|[\r\n,;"'{}[\]]|$)/g;
 
 /** Par `"clave": valor` dentro de un payload JSON embebido en el mensaje. */
 const JSON_PAIR_IN_TEXT =
@@ -136,8 +136,9 @@ export function redactErrorMessage(message: string, settings: CredentialRedactio
 
   const redactFreeText = (text: string): string =>
     text
-      .replace(PG_KEY_DETAIL, (_match, prefix: string, suffix: string) =>
-        `${prefix}${REDACTED_VALUE}${suffix}`,
+      .replace(
+        PG_KEY_DETAIL,
+        (_match, prefix: string, suffix: string) => `${prefix}${REDACTED_VALUE}${suffix}`,
       )
       .replace(JSON_PAIR_IN_TEXT, (match, key: string, separator: string) =>
         isSensitiveKey(key) ? `"${key}"${separator}"${REDACTED_VALUE}"` : match,

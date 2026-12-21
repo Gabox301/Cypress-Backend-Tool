@@ -217,8 +217,7 @@ describe("redactApiRequest — per-request override (AUDIT-T2)", () => {
 
 describe("redactErrorMessage — structured detail patterns (AUDIT-T7/S9)", () => {
   it("masks sensitive header-style colon pairs", () => {
-    const message =
-      "upstream failed\nAuthorization: Bearer abc.def.ghi\npassword: hunter2";
+    const message = "upstream failed\nAuthorization: Bearer abc.def.ghi\npassword: hunter2";
     const out = redactErrorMessage(message, SETTINGS);
     expect(out).toContain("upstream failed");
     expect(out).toContain("Authorization: ***");
@@ -238,10 +237,7 @@ describe("redactErrorMessage — structured detail patterns (AUDIT-T7/S9)", () =
   });
 
   it("masks PostgreSQL Key (column)=(value) details", () => {
-    const out = redactErrorMessage(
-      "Key (email)=(alice@example.com) already exists.",
-      SETTINGS,
-    );
+    const out = redactErrorMessage("Key (email)=(alice@example.com) already exists.", SETTINGS);
     expect(out).toBe("Key (email)=(***) already exists.");
   });
 
@@ -253,8 +249,7 @@ describe("redactErrorMessage — structured detail patterns (AUDIT-T7/S9)", () =
   });
 
   it("leaves structured details unchanged when hiding is disabled", () => {
-    const message =
-      'Authorization: Bearer tok password=pw {"token":"t"} Key (email)=(a@b.test)';
+    const message = 'Authorization: Bearer tok password=pw {"token":"t"} Key (email)=(a@b.test)';
     expect(redactErrorMessage(message, NO_HIDING)).toBe(message);
   });
 
@@ -282,7 +277,7 @@ describe("redactErrorMessage — structured detail patterns (AUDIT-T7/S9)", () =
   });
 
   it("preserves non-sensitive colon text and multiple PG detail columns", () => {
-    const message = 'error: relation users does not exist; Key (email, tenant)=(a@b.test, 7)';
+    const message = "error: relation users does not exist; Key (email, tenant)=(a@b.test, 7)";
     const out = redactErrorMessage(message, SETTINGS);
     expect(out).toContain("error: relation users does not exist");
     expect(out).not.toContain("a@b.test");
