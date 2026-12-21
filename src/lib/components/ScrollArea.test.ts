@@ -489,6 +489,50 @@ describe("ScrollArea — resiliencia", () => {
       (globalThis as unknown as Record<string, unknown>).ResizeObserver = savedRO;
     else delete (globalThis as unknown as Record<string, unknown>).ResizeObserver;
   });
+
+  it("no suprime errores globales de la ventana aunque mencionen ResizeObserver (S3)", () => {
+    const { unmount } = render(ScrollArea, {
+      props: { children: makeSnippet("<span>error passthrough</span>") },
+    });
+    let calls = 0;
+    const onError = () => {
+      calls++;
+    };
+    window.addEventListener("error", onError);
+    try {
+      const event = new ErrorEvent("error", {
+        message: "ResizeObserver loop limit exceeded",
+        error: new Error("ResizeObserver loop limit exceeded"),
+      });
+      window.dispatchEvent(event);
+      expect(calls).toBe(1);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      window.removeEventListener("error", onError);
+      unmount();
+    }
+  });
+
+  it("no previene rechazos globales que mencionen ResizeObserver (S3)", () => {
+    const { unmount } = render(ScrollArea, {
+      props: { children: makeSnippet("<span>rejection passthrough</span>") },
+    });
+    let calls = 0;
+    const onRejection = () => {
+      calls++;
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    try {
+      const event = new Event("unhandledrejection") as Event & { reason?: unknown };
+      event.reason = new Error("ResizeObserver loop limit exceeded");
+      window.dispatchEvent(event);
+      expect(calls).toBe(1);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      window.removeEventListener("unhandledrejection", onRejection);
+      unmount();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

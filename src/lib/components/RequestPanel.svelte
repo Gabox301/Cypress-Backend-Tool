@@ -70,7 +70,7 @@
     if (!displayRequest || selectedTab !== 'curl') return '';
     const headersPart = displayRequest.headers
       ? Object.entries(displayRequest.headers)
-          .map(([k, v]) => `-H "${k}: ${v}"`)
+          .map(([k, v]) => `-H ${shellQuote(`${k}: ${v}`)}`)
           .join(' \\\n     ')
       : '';
     const authPart = displayRequest.auth
