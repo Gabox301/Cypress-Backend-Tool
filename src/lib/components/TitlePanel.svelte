@@ -31,6 +31,9 @@
   });
   const uid = $props.id();
   const tooltipId = `title-panel-tooltip-${uid}`;
+  function liveUrlElement(node: HTMLButtonElement): () => void {
+    return registerLiveUrlElement(node).destroy;
+  }
   let tooltip = $state<{ visible: boolean; text: string; x: number; y: number }>({
     visible: false,
     text: '',
@@ -143,7 +146,7 @@
       <button
         type="button"
         class="url-origin"
-        use:registerLiveUrlElement
+        {@attach liveUrlElement}
         aria-describedby={tooltip.visible ? tooltipId : undefined}
         onmouseenter={handleMouseEnter}
         onmouseleave={hideTooltip}
@@ -154,7 +157,7 @@
       <button
         type="button"
         class="url-path"
-        use:registerLiveUrlElement
+        {@attach liveUrlElement}
         aria-describedby={tooltip.visible ? tooltipId : undefined}
         onmouseenter={handleMouseEnter}
         onmouseleave={hideTooltip}

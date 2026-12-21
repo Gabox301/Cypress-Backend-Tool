@@ -97,7 +97,10 @@
   {#if request}
     <div class="tabs-bar">
       {#each tabs as tab (tab.id)}
-        <button class="tab-btn" class:active={selectedTab === tab.id} onclick={() => handleTabChange(tab.id)}>
+        <button
+          class={['tab-btn', { active: selectedTab === tab.id }]}
+          onclick={() => handleTabChange(tab.id)}
+        >
           {tab.label}
         </button>
       {/each}

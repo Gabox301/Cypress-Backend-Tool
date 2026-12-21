@@ -10,6 +10,9 @@
   let { data = null, comparisonData = undefined, expected = undefined, format = 'json' }: Props = $props();
   let copied = $state(false);
   let copyFailed = $state(false);
+  function liveCopyButton(node: HTMLButtonElement): () => void {
+    return registerLiveCopyButton(node).destroy;
+  }
   let formattedData = $derived.by(() => {
     if (!data) return '';
     if (typeof data === 'string') return data;
@@ -109,11 +112,9 @@
           {/if}
         </div>
         <button
-          class="copy-btn"
+          class={['copy-btn', { done: copied, failed: copyFailed }]}
           data-copy
-          class:done={copied}
-          class:failed={copyFailed}
-          use:registerLiveCopyButton
+          {@attach liveCopyButton}
           onclick={copyToClipboard}
         >
           {copied ? '✓ copied' : copyFailed ? 'copy failed' : 'copy'}
@@ -128,10 +129,14 @@
           <div class="gutter">
             {#each lines as _, i (i)}
               <div
-                class="line-num"
-                class:num-match={lineStatuses[i] === 'match'}
-                class:num-mismatch={lineStatuses[i] === 'mismatch'}
-                class:num-nullish={lineStatuses[i] === 'nullish'}
+                class={[
+                  'line-num',
+                  {
+                    'num-match': lineStatuses[i] === 'match',
+                    'num-mismatch': lineStatuses[i] === 'mismatch',
+                    'num-nullish': lineStatuses[i] === 'nullish',
+                  },
+                ]}
               >
                 {i + 1}
               </div>
@@ -141,10 +146,14 @@
           <div class="code-content">
             {#each tokenizedLines as tokens, i (i)}
               <div
-                class="code-line"
-                class:line-match={lineStatuses[i] === 'match'}
-                class:line-mismatch={lineStatuses[i] === 'mismatch'}
-                class:line-nullish={lineStatuses[i] === 'nullish'}
+                class={[
+                  'code-line',
+                  {
+                    'line-match': lineStatuses[i] === 'match',
+                    'line-mismatch': lineStatuses[i] === 'mismatch',
+                    'line-nullish': lineStatuses[i] === 'nullish',
+                  },
+                ]}
               >
                 <pre>{#each tokens as token, j (j)}{#if token.class}<span class={token.class}>{token.text}</span
                       >{:else}{token.text}{/if}{/each}</pre>

@@ -148,16 +148,14 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={track}
-    class="track"
-    class:visible={isHovering || isDragging}
+    class={['track', { visible: isHovering || isDragging }]}
     data-testid="scroll-track"
     onmousedown={handleTrackClick}
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={thumb}
-      class="thumb"
-      class:dragging={isDragging}
+      class={['thumb', { dragging: isDragging }]}
       data-testid="scroll-thumb"
       style="height:{thumbHeight}px; transform:translateY({thumbTop}px)"
       onmousedown={handleThumbMouseDown}
