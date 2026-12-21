@@ -372,6 +372,19 @@ describe("setupDatabaseTasks", () => {
     expect(isDbQueryFailure(outcome)).toBe(true);
   });
 
+  it("#5: args inválidos no rechazan: devuelve envelope de fallo", async () => {
+    vi.stubEnv("CYPRESS_DB_HOST", "localhost");
+    const on = vi.fn();
+    setupDatabaseTasks(on);
+    const queryHandler = getTasks(on)["db:query"] as (args: unknown) => Promise<unknown>;
+    for (const badArgs of [undefined, null, {}, { query: 42 }]) {
+      const outcome = await queryHandler(badArgs);
+      expect(isDbQueryFailure(outcome), `args ${JSON.stringify(badArgs)}`).toBe(true);
+    }
+    expect(mockPoolQuery).not.toHaveBeenCalled();
+    expect(mockClientQuery).not.toHaveBeenCalled();
+  });
+
   it("#5: envelope con code null cuando el error no trae SQLSTATE", async () => {
     vi.stubEnv("CYPRESS_DB_HOST", "localhost");
     vi.stubEnv("CYPRESS_DB_PORT", "5432");
@@ -836,6 +849,14 @@ describe("SSL fail-closed (S3)", () => {
   it("nombra DB_SSL cuando el valor desconocido viene del respaldo", () => {
     vi.stubEnv("DB_SSL", "quizas");
     expect(setupError()).toMatch(/DB_SSL/);
+  });
+
+  it("no ecoa el valor crudo de un CYPRESS_DB_SSL inválido en el error", () => {
+    vi.stubEnv("CYPRESS_DB_SSL", "sk_live_secret_value");
+    const message = setupError();
+    expect(message).toMatch(/CYPRESS_DB_SSL/);
+    expect(message).not.toContain("sk_live_secret_value");
+    expect(message).not.toContain("sk_live");
   });
 
   it("lanza con JSON inválido en vez de continuar sin TLS", () => {

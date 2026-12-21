@@ -290,10 +290,9 @@ export function setupDatabaseTasks(
         }
       }
       // Fail-closed (S3): valor no reconocido -> error explícito, nunca "sin TLS" silencioso.
+      // No se ecoa el valor crudo: puede ser un PEM, token o prefijo de credencial.
       throw new Error(
-        `[cypress-backend-tool] ${envName}="${
-          trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed
-        }" no es un valor SSL válido. ` +
+        `[cypress-backend-tool] ${envName} no es un valor SSL válido. ` +
           `Valores aceptados: ${sslAcceptedValues}. ` +
           `Omití la variable (o dejala vacía) para no configurar SSL.`,
       );
@@ -408,34 +407,40 @@ export function setupDatabaseTasks(
       idleTimeoutMillis?: number;
       statement_timeoutMillis?: number;
     }): Promise<DbQueryOutcome> => {
-      const defaultPort = parseInt(readEnv("PORT"), 10);
-      const host = args.host || readEnv("HOST") || "localhost";
-      const port = args.port || (Number.isNaN(defaultPort) ? 5432 : defaultPort);
-      const database = args.database || readEnv("NAME", "database") || "test_db";
-      const user = args.user || readEnv("USER") || "postgres";
-      const password = args.password ?? readEnv("PASSWORD");
-      const effectiveSsl = args.ssl ?? resolveSsl();
-      const values = Array.isArray(args.values) ? args.values : undefined;
-      const queryStatementTimeout =
-        (args as { statement_timeoutMillis?: number }).statement_timeoutMillis ??
-        options?.defaults?.statement_timeoutMillis ??
-        30_000;
-      const queryConnectionTimeout =
-        args.connectionTimeoutMillis ?? options?.defaults?.connectionTimeoutMillis ?? 2000;
-      const queryIdleTimeout =
-        args.idleTimeoutMillis ?? options?.defaults?.idleTimeoutMillis ?? 10_000;
-
-      // Comparar ssl vía JSON stringify para detectar diferencias de config (undefined vs false vs object)
-      const sslMismatch =
-        effectiveSsl !== undefined || sslValue !== undefined
-          ? JSON.stringify(effectiveSsl) !== JSON.stringify(sslValue)
-          : false;
-
-      // #5 (S3): cualquier fallo de pg se devuelve como envelope serializable en
-      // vez de rechazar la tarea. Un reject no es capturable desde el browser
-      // (el Chainable no tiene reject handler), así que el detalle se perdía sin
-      // envolver; el envelope mantiene el panel rico y el Error redactado.
+      // #5 (S4): la validación de args y la resolución de la conexión viven dentro
+      // del try: un args undefined/null o un env SSL roto (p.ej. si cambió después
+      // del setup) no pueden romper el contrato "nunca rechaza": siempre envelope.
       try {
+        if (args === null || typeof args !== "object" || typeof args.query !== "string") {
+          return dbQueryFailure(new Error('db:query requiere un objeto con "query" (string).'));
+        }
+        const defaultPort = parseInt(readEnv("PORT"), 10);
+        const host = args.host || readEnv("HOST") || "localhost";
+        const port = args.port || (Number.isNaN(defaultPort) ? 5432 : defaultPort);
+        const database = args.database || readEnv("NAME", "database") || "test_db";
+        const user = args.user || readEnv("USER") || "postgres";
+        const password = args.password ?? readEnv("PASSWORD");
+        const effectiveSsl = args.ssl ?? resolveSsl();
+        const values = Array.isArray(args.values) ? args.values : undefined;
+        const queryStatementTimeout =
+          (args as { statement_timeoutMillis?: number }).statement_timeoutMillis ??
+          options?.defaults?.statement_timeoutMillis ??
+          30_000;
+        const queryConnectionTimeout =
+          args.connectionTimeoutMillis ?? options?.defaults?.connectionTimeoutMillis ?? 2000;
+        const queryIdleTimeout =
+          args.idleTimeoutMillis ?? options?.defaults?.idleTimeoutMillis ?? 10_000;
+
+        // Comparar ssl vía JSON stringify para detectar diferencias de config (undefined vs false vs object)
+        const sslMismatch =
+          effectiveSsl !== undefined || sslValue !== undefined
+            ? JSON.stringify(effectiveSsl) !== JSON.stringify(sslValue)
+            : false;
+
+        // #5 (S3): cualquier fallo de pg se devuelve como envelope serializable en
+        // vez de rechazar la tarea. Un reject no es capturable desde el browser
+        // (el Chainable no tiene reject handler), así que el detalle se perdía sin
+        // envolver; el envelope mantiene el panel rico y el Error redactado.
         if (
           host !== poolHost ||
           port !== poolPort ||

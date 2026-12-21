@@ -201,6 +201,27 @@ describe("configure() — capa de overrides de configuración", () => {
     expect(hco.query).toBe(true);
   });
 
+  it("mergeConfig ignora overrides undefined y no desactiva la redacción (fail-closed)", () => {
+    const base = {
+      hideCredentials: true,
+      hideCredentialsOptions: { headers: true, auth: true, body: true, query: true },
+    };
+    const result = mergeConfig(base, {
+      hideCredentials: undefined,
+      hideCredentialsOptions: { headers: undefined },
+    });
+    const hco = result.hideCredentialsOptions as Record<string, boolean>;
+    expect(result.hideCredentials).toBe(true);
+    expect(hco.headers).toBe(true);
+    expect(hco.auth).toBe(true);
+  });
+
+  it("configure con valores undefined no pisa los overrides previos", () => {
+    _configure({ snapshotOnly: true });
+    _configure({ snapshotOnly: undefined });
+    expect(_getOverrides().snapshotOnly).toBe(true);
+  });
+
   // -----------------------------------------------------------------------
   // Integración de configure() — retrocompatibilidad (sin llamada a configure)
   // -----------------------------------------------------------------------

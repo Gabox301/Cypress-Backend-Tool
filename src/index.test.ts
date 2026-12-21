@@ -1861,6 +1861,38 @@ describe("http retry refinado (PH2-T1)", () => {
     expect(result.retryCount).toBe(2);
   });
 
+  it("S5: attempts son snapshots planos y el resultado no contiene ciclos", async () => {
+    mockRequestSequence([
+      { status: 500, body: { e: 1 } },
+      { status: 200, body: { ok: true } },
+    ]);
+    const result = (await httpHandler()({
+      url: "https://api.example.com/flaky",
+      method: "GET",
+      retry: { retries: 1, delay: 0 },
+    })) as Record<string, any>;
+    expect(result.attempts).toHaveLength(2);
+    expect(result.attempts.at(-1)).not.toBe(result);
+    expect("attempts" in (result.attempts.at(-1) as object)).toBe(false);
+    expect(() => JSON.stringify(result)).not.toThrow();
+    expect(() => structuredClone(result)).not.toThrow();
+  });
+
+  it("S5: el entry de fallo con retry tampoco tiene ciclo", async () => {
+    mockRequestSequence([{ status: 500 }, { status: 500 }]);
+    await expect(
+      httpHandler()({
+        url: "https://api.example.com/down",
+        method: "GET",
+        retry: { retries: 1, delay: 0 },
+      }),
+    ).rejects.toThrow("500");
+    const entry = apiCallsStore[0] as Record<string, any>;
+    expect(entry.response.attempts).toHaveLength(2);
+    expect(entry.response.attempts.at(-1)).not.toBe(entry.response);
+    expect(() => JSON.stringify(entry.response)).not.toThrow();
+  });
+
   it("agota reintentos en 500 y lanza por defecto", async () => {
     const mockRequest = mockRequestSequence([{ status: 500 }, { status: 500 }, { status: 500 }]);
     await expect(
