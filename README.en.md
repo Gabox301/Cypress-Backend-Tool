@@ -31,7 +31,7 @@ Cypress plugin for HTTP API testing and PostgreSQL database queries with an inte
 
 - **Svelte 5** with runes (`$state`, `$derived.by`, `$effect`, `$props`) — 100% runes, `svelte.config.js: { runes: true }` and `vite.config.ts` aligned. No `onMount`, no `$:` or legacy `svelte/store`.
 - **Vite+ 1.11.1** (VoidZero unified toolchain: `vite-plus-core` 8.4.4001 / Vite 8, Vitest 5.1.2, Oxlint, Oxfmt) + `@sveltejs/vite-plugin-svelte` 7 and `vite-plugin-dts` for library build (`dist/index.js` + `dist/tasks.js`).
-- **TypeScript 7** only, via `@typescript/native`; type check with `npm run check` (`tsc --noEmit`), lint with `vp lint` and `eslint-plugin-svelte` as lint plugin.
+- **TypeScript 6** (`typescript`) only; type check with `npm run check` (`tsc --noEmit` + `tsc -p cypress/tsconfig.json --noEmit`), lint with `vp lint` and `eslint-plugin-svelte` as lint plugin.
 
 ## Requirements
 
