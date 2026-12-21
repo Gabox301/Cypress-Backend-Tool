@@ -214,3 +214,78 @@ describe("redactApiRequest — per-request override (AUDIT-T2)", () => {
     expect(out.auth).toEqual({ username: "***", password: "***" });
   });
 });
+
+describe("redactErrorMessage — structured detail patterns (AUDIT-T7/S9)", () => {
+  it("masks sensitive header-style colon pairs", () => {
+    const message =
+      "upstream failed\nAuthorization: Bearer abc.def.ghi\npassword: hunter2";
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).toContain("upstream failed");
+    expect(out).toContain("Authorization: ***");
+    expect(out).toContain("password: ***");
+    expect(out).not.toContain("abc.def.ghi");
+    expect(out).not.toContain("hunter2");
+  });
+
+  it("masks sensitive keys in JSON payloads while preserving other fields", () => {
+    const message = 'db error {"token":"tok-123","password":"pw-456","name":"Ada"}';
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).toContain('"token":"***"');
+    expect(out).toContain('"password":"***"');
+    expect(out).toContain('"name":"Ada"');
+    expect(out).not.toContain("tok-123");
+    expect(out).not.toContain("pw-456");
+  });
+
+  it("masks PostgreSQL Key (column)=(value) details", () => {
+    const out = redactErrorMessage(
+      "Key (email)=(alice@example.com) already exists.",
+      SETTINGS,
+    );
+    expect(out).toBe("Key (email)=(***) already exists.");
+  });
+
+  it("leaves non-sensitive colon and JSON fields untouched", () => {
+    const message = 'request failed: content-type: text/plain {"name":"Ada","count":3}';
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).toContain("content-type: text/plain");
+    expect(out).toContain('{"name":"Ada","count":3}');
+  });
+
+  it("leaves structured details unchanged when hiding is disabled", () => {
+    const message =
+      'Authorization: Bearer tok password=pw {"token":"t"} Key (email)=(a@b.test)';
+    expect(redactErrorMessage(message, NO_HIDING)).toBe(message);
+  });
+
+  it("combines URL redaction with structured detail masking", () => {
+    const message =
+      'request https://admin:pw@db.test/app?password=secret failed\nAuthorization: Bearer tok-999\n{"token":"t2"} Key (email)=(a@b.test) already exists';
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).not.toContain("admin:pw@");
+    expect(out).not.toContain("secret");
+    expect(out).not.toContain("tok-999");
+    expect(out).not.toContain("t2");
+    expect(out).not.toContain("a@b.test");
+    expect(out).toContain("db.test");
+    expect(out).toContain("already exists");
+  });
+
+  it("uses isSensitiveKey for cased/separated header and JSON keys", () => {
+    const message = 'X-API-Key: abc123 {"access_token":"t1","attempts":2,"name":"Ada"}';
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).not.toContain("abc123");
+    expect(out).not.toContain("t1");
+    expect(out).toContain("X-API-Key: ***");
+    expect(out).toContain('"attempts":2');
+    expect(out).toContain('"name":"Ada"');
+  });
+
+  it("preserves non-sensitive colon text and multiple PG detail columns", () => {
+    const message = 'error: relation users does not exist; Key (email, tenant)=(a@b.test, 7)';
+    const out = redactErrorMessage(message, SETTINGS);
+    expect(out).toContain("error: relation users does not exist");
+    expect(out).not.toContain("a@b.test");
+    expect(out).toBe("error: relation users does not exist; Key (email, tenant)=(***)");
+  });
+});
