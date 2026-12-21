@@ -27,7 +27,18 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ steps.toolchain.outputs.node }}
-          cache: npm
+          # Desactivado: setup-node@v7 ejecuta `npm config get cache` con el npm
+          # que trae Node (11.21.3) y ese npm falla EBADDEVENGINES contra el pin
+          # devEngines.packageManager 12.2.3. El cache de ~/.npm se hace aparte.
+          package-manager-cache: false
+
+      - name: Cache npm
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ steps.toolchain.outputs.npm }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-${{ steps.toolchain.outputs.npm }}-
 
       - name: Pin npm to devEngines.packageManager (>= 11.5.1 for OIDC trusted publishing)
         run: npm install -g "npm@${{ steps.toolchain.outputs.npm }}"
