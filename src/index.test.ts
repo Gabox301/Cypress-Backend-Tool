@@ -2373,23 +2373,51 @@ describe("1.5.0 strict errors (#4 #5 #6 #8 #16)", () => {
     expect(entry.connectionId).not.toContain("undefined");
   });
 
-  it("#4: user/password-only overrides count as connection intent and proceed", async () => {
+  it("#4/S11: user/password-only overrides without a snapshot fail closed — credentials are not an endpoint", async () => {
     mockExpose({});
     const task = mockDbTasks();
+    const sql = `SELECT '${SQL_CANARY}'`;
 
-    await queryHandler()("SELECT 1", {
+    const caught = await catchQuery(sql, {
       user: CONN_CANARY,
       password: CONN_CANARY,
+    });
+
+    expect(caught).toBeInstanceOf(Error);
+    const message = (caught as Error).message;
+    expect(message).toContain("database connection is unknown");
+    expect(message).not.toContain(CONN_CANARY);
+    expect(message).not.toContain(SQL_CANARY);
+    expect(task).not.toHaveBeenCalled();
+    expect(dbQueriesStore).toHaveLength(1);
+    const entry = dbQueriesStore[0] as Record<string, any>;
+    expect(entry.connectionId).toBe("unknown");
+    expect(entry.database).toBe("unknown");
+    expect(entry.query).toBe(sql);
+  });
+
+  it("S11: user/password-only overrides with a setup snapshot proceed via the snapshot endpoint", async () => {
+    mockExpose({
+      dbHost: "snapshot.example.test",
+      dbPort: "5433",
+      dbDatabase: "snapshot_db",
+    });
+    const task = mockDbTasks({ queryResult: { rows: [], rowCount: 0 } });
+
+    await queryHandler()("SELECT 1", {
+      user: "override_user",
+      password: "override_password",
     });
 
     expect(task).toHaveBeenCalledTimes(1);
     expect(task.mock.calls[0]?.[1]).toEqual({
       query: "SELECT 1",
-      user: CONN_CANARY,
-      password: CONN_CANARY,
+      user: "override_user",
+      password: "override_password",
     });
     const entry = dbQueriesStore[0] as Record<string, any>;
-    expect(entry.connectionId).toBe("localhost:5432/test_db");
+    expect(entry.connectionId).toBe("snapshot.example.test:5433/snapshot_db");
+    expect(entry.database).toBe("snapshot_db");
   });
 
   // -------------------------------------------------------------------------

@@ -38,6 +38,8 @@ export interface DbConnectionOptions {
   ssl?: boolean | Record<string, unknown>;
   /** Tiempo de espera de conexión del Pool de pg en milisegundos */
   connectionTimeoutMillis?: number;
+  /** Tiempo de espera en reposo del Pool de pg en milisegundos */
+  idleTimeoutMillis?: number;
   /** Timeout por query (`statement_timeout` de pg) en milisegundos; `undefined` = sin límite */
   statement_timeoutMillis?: number;
 }

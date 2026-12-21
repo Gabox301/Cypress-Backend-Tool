@@ -145,9 +145,9 @@ describe("setupDatabaseTasks", () => {
     const on = vi.fn();
     setupDatabaseTasks(on);
     const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
-    expect(config.host).toBe("");
+    expect(config.host).toBe("localhost");
     expect(config.port).toBe(5432);
-    expect(config.database).toBe("");
+    expect(config.database).toBe("test_db");
     expect(config).not.toHaveProperty("user");
     expect(config).not.toHaveProperty("password");
   });
@@ -552,7 +552,7 @@ describe("setupDatabaseTasks", () => {
     const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
     expect(config.host).toBe("default-host");
     expect(config.port).toBe(9999);
-    expect(config.database).toBe("");
+    expect(config.database).toBe("test_db");
   });
 
   it("uses defaults.database as the database name for the task and pool", () => {
@@ -723,12 +723,130 @@ describe("setupDatabaseTasks", () => {
       expect(getTasks(on)).toHaveProperty("myapp_db:query");
     });
 
+    it("S6: honors an existing expose.dbTaskPrefix when defaultPrefix is not supplied", () => {
+      const on = vi.fn();
+      const config: { expose: Record<string, unknown> } = {
+        expose: { dbTaskPrefix: "custom_" },
+      };
+
+      setupDatabaseTasks(on, config);
+
+      const tasks = getTasks(on);
+      expect(tasks).toHaveProperty("custom_db:getConfig");
+      expect(tasks).toHaveProperty("custom_db:query");
+      expect(tasks).not.toHaveProperty("db:query");
+      expect(config.expose["dbTaskPrefix"]).toBe("custom_");
+    });
+
+    it("S6: explicit defaultPrefix wins over expose.dbTaskPrefix and the snapshot matches registered tasks", () => {
+      const on = vi.fn();
+      const config: { expose: Record<string, unknown> } = {
+        expose: { dbTaskPrefix: "custom_" },
+      };
+
+      setupDatabaseTasks(on, config, { defaultPrefix: "myapp_" });
+
+      const tasks = getTasks(on);
+      expect(tasks).toHaveProperty("myapp_db:getConfig");
+      expect(tasks).toHaveProperty("myapp_db:query");
+      expect(tasks).not.toHaveProperty("custom_db:query");
+      expect(config.expose["dbTaskPrefix"]).toBe("myapp_");
+    });
+
     it("legacy two-arg options still return metadata only", () => {
       const on = vi.fn();
 
       const metadata = setupDatabaseTasks(on, { defaultPrefix: "myapp_" });
 
       expect(metadata).toEqual({ dbTaskPrefix: "myapp_" });
+    });
+  });
+
+  describe("connection resolution (S10)", () => {
+    it("treats empty/whitespace env values as unset so DB_* wins across getConfig, Pool and db:query", async () => {
+      vi.stubEnv("CYPRESS_DB_HOST", "   ");
+      vi.stubEnv("DB_HOST", "fallback.example.test");
+      vi.stubEnv("CYPRESS_DB_PORT", "");
+      vi.stubEnv("DB_PORT", "5555");
+      vi.stubEnv("CYPRESS_DB_NAME", "  ");
+      vi.stubEnv("DB_NAME", "fallback_db");
+      const on = vi.fn();
+
+      setupDatabaseTasks(on);
+
+      const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
+      expect(config).toEqual({
+        host: "fallback.example.test",
+        port: 5555,
+        database: "fallback_db",
+      });
+      expect(mockPoolCtor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: "fallback.example.test",
+          port: 5555,
+          database: "fallback_db",
+        }),
+      );
+      mockPoolQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      const outcome = await (
+        getTasks(on)["db:query"] as (args: Record<string, unknown>) => Promise<unknown>
+      )({ query: "SELECT 1" });
+      expect(outcome).toEqual({ rows: [], rowCount: 0 });
+      expect(mockPoolQuery).toHaveBeenCalledWith("SELECT 1");
+      expect(mockClientCtor).not.toHaveBeenCalled();
+    });
+
+    it("treats empty/whitespace env values as unset so defaults win across getConfig, Pool and db:query", async () => {
+      vi.stubEnv("CYPRESS_DB_HOST", "  ");
+      vi.stubEnv("DB_HOST", "");
+      vi.stubEnv("CYPRESS_DB_PORT", "");
+      vi.stubEnv("DB_PORT", "  ");
+      vi.stubEnv("CYPRESS_DB_NAME", "   ");
+      vi.stubEnv("DB_NAME", "");
+      const on = vi.fn();
+
+      setupDatabaseTasks(on, {
+        defaults: { host: "defaults.example.test", port: 6543, database: "defaults_db" },
+      });
+
+      const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
+      expect(config).toEqual({
+        host: "defaults.example.test",
+        port: 6543,
+        database: "defaults_db",
+      });
+      expect(mockPoolCtor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host: "defaults.example.test",
+          port: 6543,
+          database: "defaults_db",
+        }),
+      );
+      mockPoolQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      await (getTasks(on)["db:query"] as (args: Record<string, unknown>) => Promise<unknown>)({
+        query: "SELECT 1",
+      });
+      expect(mockPoolQuery).toHaveBeenCalledWith("SELECT 1");
+      expect(mockClientCtor).not.toHaveBeenCalled();
+    });
+
+    it("db:getConfig returns the effective localhost/5432/test_db fallbacks shared with the Pool and db:query", async () => {
+      const on = vi.fn();
+
+      setupDatabaseTasks(on);
+
+      const config = (getTasks(on)["db:getConfig"] as () => Record<string, unknown>)();
+      expect(config).toEqual({ host: "localhost", port: 5432, database: "test_db" });
+      expect(mockPoolCtor).toHaveBeenCalledWith(
+        expect.objectContaining({ host: "localhost", port: 5432, database: "test_db" }),
+      );
+      mockPoolQuery.mockResolvedValueOnce({ rows: [{ ok: 1 }], rowCount: 1 });
+      const outcome = await (
+        getTasks(on)["db:query"] as (args: Record<string, unknown>) => Promise<unknown>
+      )({ query: "SELECT 1" });
+      expect(outcome).toEqual({ rows: [{ ok: 1 }], rowCount: 1 });
+      expect(mockPoolQuery).toHaveBeenCalledWith("SELECT 1");
+      expect(mockClientCtor).not.toHaveBeenCalled();
     });
   });
 });

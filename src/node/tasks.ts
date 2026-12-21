@@ -168,11 +168,16 @@ function isDbTaskOptions(value: unknown): value is DbTaskOptions {
  * One-line setup (canonical): pass the Cypress `config` through and return
  * it with the setup-time snapshot merged into `config.expose` —
  * `{dbTaskPrefix, dbHost, dbPort, dbDatabase}` — so `cy.query()` resolves
- * host/port/database synchronously without calling `db:getConfig`. Existing
- * expose keys are never clobbered: only absent-or-undefined entries are
- * filled. Empty-string snapshot values are falsy-but-present — still merged
- * when the key is missing, so `cy.query` can tell "setup ran, env empty"
- * apart from "no setup".
+ * host/port/database synchronously without calling `db:getConfig`. The
+ * resolved task prefix is a single source of truth shared by the registered
+ * task names and `config.expose.dbTaskPrefix`: an explicit
+ * `options.defaultPrefix` wins, then an existing string
+ * `config.expose.dbTaskPrefix`, then `''`. `config.expose.dbTaskPrefix` is
+ * always rewritten to that resolved prefix so it cannot disagree with the
+ * registered tasks; every other existing expose key is never clobbered: only
+ * absent-or-undefined entries are filled. Empty-string snapshot values are
+ * falsy-but-present — still merged when the key is missing, so `cy.query` can
+ * tell "setup ran, env empty" apart from "no setup".
  *
  * Legacy pattern (still supported): omit `config` and merge the returned
  * `{dbTaskPrefix}` metadata into `config.expose` yourself. Per-query
@@ -219,23 +224,39 @@ export function setupDatabaseTasks(
   const options: DbTaskOptions | undefined =
     maybeOptions ??
     (config === undefined ? (configOrOptions as DbTaskOptions | undefined) : undefined);
-  const prefix = options?.defaultPrefix ?? "";
+  const configuredExpose =
+    typeof config?.expose === "object" && config.expose !== null
+      ? (config.expose as Record<string, unknown>)
+      : undefined;
+  const exposedPrefix = configuredExpose?.dbTaskPrefix;
+  const prefix =
+    options?.defaultPrefix ?? (typeof exposedPrefix === "string" ? exposedPrefix : undefined) ?? "";
   const envPrefix = options?.envPrefix ?? "CYPRESS_DB_";
+  /** Lee una variable en orden prefixed > DB_*; vacío/solo espacios cuenta como unset (S10). */
+  const resolveEnvWithName = (key: string): { name: string; value: string } | undefined => {
+    const prefixedName = `${envPrefix}${key}`;
+    const prefixed = process.env[prefixedName];
+    if (prefixed !== undefined && prefixed.trim() !== "") {
+      return { name: prefixedName, value: prefixed };
+    }
+    const unprefixedName = `DB_${key}`;
+    const unprefixed = process.env[unprefixedName];
+    if (unprefixed !== undefined && unprefixed.trim() !== "") {
+      return { name: unprefixedName, value: unprefixed };
+    }
+    return undefined;
+  };
   const readEnv = (
     key: string,
     defaultKey: keyof DbTaskConfig = key.toLowerCase() as keyof DbTaskConfig,
   ): string => {
+    const fromEnv = resolveEnvWithName(key)?.value;
+    if (fromEnv !== undefined) return fromEnv;
     const fromDefaults = options?.defaults?.[defaultKey];
-    return (
-      process.env[envPrefix + key] ??
-      process.env["DB_" + key] ??
-      (fromDefaults != null
-        ? typeof fromDefaults === "object"
-          ? JSON.stringify(fromDefaults)
-          : String(fromDefaults)
-        : undefined) ??
-      ""
-    );
+    if (fromDefaults != null) {
+      return typeof fromDefaults === "object" ? JSON.stringify(fromDefaults) : String(fromDefaults);
+    }
+    return "";
   };
 
   /**
@@ -249,13 +270,12 @@ export function setupDatabaseTasks(
     `"true"|"1"|"yes" (legacy inseguro) o un objeto JSON (ej. {"ca":"..."})`;
 
   const readSslEnv = (): boolean | Record<string, unknown> | undefined => {
-    const prefixed = process.env[envPrefix + "SSL"];
-    const raw = prefixed ?? process.env["DB_SSL"];
-    const trimmed = raw?.trim() ?? "";
-    // Vacío o solo blancos = unset (S3): no configura TLS por sí mismo y deja
-    // aplicar `defaults.ssl`, en vez de cortocircuitar a "sin SSL".
-    if (trimmed !== "") {
-      const envName = prefixed !== undefined ? `${envPrefix}SSL` : "DB_SSL";
+    const fromEnv = resolveEnvWithName("SSL");
+    // Vacío o solo blancos = unset (S3/S10): no configura TLS por sí mismo y deja
+    // aplicar `defaults.ssl` (o el respaldo DB_SSL), en vez de cortocircuitar a "sin SSL".
+    if (fromEnv !== undefined) {
+      const { name: envName, value: raw } = fromEnv;
+      const trimmed = raw.trim();
       const lower = trimmed.toLowerCase();
       if (lower === "true" || lower === "1" || lower === "yes") {
         return { rejectUnauthorized: false };
@@ -305,7 +325,7 @@ export function setupDatabaseTasks(
   };
 
   const readSslCa = (): string | undefined => {
-    const raw = process.env[envPrefix + "SSL_CA"] ?? process.env["DB_SSL_CA"];
+    const raw = resolveEnvWithName("SSL_CA")?.value;
     if (raw === undefined) return undefined;
     // Acepta PEM con `\n` literales (típico en env vars) además de saltos reales.
     const normalized = raw.replace(/\\n/g, "\n").trim();
@@ -337,15 +357,51 @@ export function setupDatabaseTasks(
     return { ca };
   };
 
+  /** Resolución única de conexión compartida por el Pool, `db:query` y `db:getConfig` (S10). */
+  const resolveBaseConnection = (): {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    password: string;
+  } => {
+    const parsedPort = parseInt(readEnv("PORT"), 10);
+    return {
+      host: readEnv("HOST") || "localhost",
+      // #15: `NaN` cruza la frontera al browser como `null`; 5432 es el default real.
+      port: Number.isNaN(parsedPort) ? 5432 : parsedPort,
+      database: readEnv("NAME", "database") || "test_db",
+      user: readEnv("USER") || "postgres",
+      password: readEnv("PASSWORD"),
+    };
+  };
+  const resolveTimeouts = (overrides?: {
+    connectionTimeoutMillis?: number;
+    idleTimeoutMillis?: number;
+    statement_timeoutMillis?: number;
+  }): {
+    connectionTimeoutMillis: number;
+    idleTimeoutMillis: number;
+    statementTimeoutMillis: number;
+  } => ({
+    connectionTimeoutMillis:
+      overrides?.connectionTimeoutMillis ?? options?.defaults?.connectionTimeoutMillis ?? 2000,
+    idleTimeoutMillis:
+      overrides?.idleTimeoutMillis ?? options?.defaults?.idleTimeoutMillis ?? 10_000,
+    statementTimeoutMillis:
+      overrides?.statement_timeoutMillis ?? options?.defaults?.statement_timeoutMillis ?? 30_000,
+  });
+
   // El Pool y el handler resuelven el mismo endpoint/credenciales (#1): si el Pool
   // quedara con ""/NaN y el handler con localhost/5432/test_db/postgres, toda
   // consulta sin overrides caería al Client temporal y el Pool nunca se usaría.
-  const poolHost = readEnv("HOST") || "localhost";
-  const parsedPoolPort = parseInt(readEnv("PORT"), 10);
-  const poolPort = Number.isNaN(parsedPoolPort) ? 5432 : parsedPoolPort;
-  const poolDatabase = readEnv("NAME", "database") || "test_db";
-  const poolUser = readEnv("USER") || "postgres";
-  const poolPassword = readEnv("PASSWORD");
+  const {
+    host: poolHost,
+    port: poolPort,
+    database: poolDatabase,
+    user: poolUser,
+    password: poolPassword,
+  } = resolveBaseConnection();
   const sslValue = resolveSsl();
   if (isInsecureSsl(sslValue)) {
     // Aviso una vez por setup (no por query): el histórico `"true"` sigue funcionando
@@ -359,9 +415,11 @@ export function setupDatabaseTasks(
         `o declaralo explícito con ${envPrefix}SSL=insecure si lo asumís.`,
     );
   }
-  const poolConnectionTimeout = options?.defaults?.connectionTimeoutMillis ?? 2000;
-  const poolIdleTimeout = options?.defaults?.idleTimeoutMillis ?? 10_000;
-  const poolStatementTimeout = options?.defaults?.statement_timeoutMillis ?? 30_000;
+  const {
+    connectionTimeoutMillis: poolConnectionTimeout,
+    idleTimeoutMillis: poolIdleTimeout,
+    statementTimeoutMillis: poolStatementTimeout,
+  } = resolveTimeouts();
   const pool = new pg.Pool({
     max: 1,
     host: poolHost,
@@ -386,13 +444,8 @@ export function setupDatabaseTasks(
   });
   on("task", {
     [`${prefix}db:getConfig`]: (): Pick<DbTaskConfig, "host" | "port" | "database"> => {
-      const port = parseInt(readEnv("PORT"), 10);
-      return {
-        host: readEnv("HOST"),
-        // #15: `NaN` cruza la frontera al browser como `null`; 5432 es el default real.
-        port: Number.isNaN(port) ? 5432 : port,
-        database: readEnv("NAME", "database"),
-      };
+      const { host, port, database } = resolveBaseConnection();
+      return { host, port, database };
     },
     [`${prefix}db:query`]: async (args: {
       query: string;
@@ -414,22 +467,19 @@ export function setupDatabaseTasks(
         if (args === null || typeof args !== "object" || typeof args.query !== "string") {
           return dbQueryFailure(new Error('db:query requiere un objeto con "query" (string).'));
         }
-        const defaultPort = parseInt(readEnv("PORT"), 10);
-        const host = args.host || readEnv("HOST") || "localhost";
-        const port = args.port || (Number.isNaN(defaultPort) ? 5432 : defaultPort);
-        const database = args.database || readEnv("NAME", "database") || "test_db";
-        const user = args.user || readEnv("USER") || "postgres";
-        const password = args.password ?? readEnv("PASSWORD");
+        const baseConnection = resolveBaseConnection();
+        const host = args.host || baseConnection.host;
+        const port = args.port || baseConnection.port;
+        const database = args.database || baseConnection.database;
+        const user = args.user || baseConnection.user;
+        const password = args.password ?? baseConnection.password;
         const effectiveSsl = args.ssl ?? resolveSsl();
         const values = Array.isArray(args.values) ? args.values : undefined;
-        const queryStatementTimeout =
-          (args as { statement_timeoutMillis?: number }).statement_timeoutMillis ??
-          options?.defaults?.statement_timeoutMillis ??
-          30_000;
-        const queryConnectionTimeout =
-          args.connectionTimeoutMillis ?? options?.defaults?.connectionTimeoutMillis ?? 2000;
-        const queryIdleTimeout =
-          args.idleTimeoutMillis ?? options?.defaults?.idleTimeoutMillis ?? 10_000;
+        const {
+          connectionTimeoutMillis: queryConnectionTimeout,
+          idleTimeoutMillis: queryIdleTimeout,
+          statementTimeoutMillis: queryStatementTimeout,
+        } = resolveTimeouts(args);
 
         // Comparar ssl vía JSON stringify para detectar diferencias de config (undefined vs false vs object)
         const sslMismatch =
@@ -505,7 +555,8 @@ export function setupDatabaseTasks(
     return { dbTaskPrefix: prefix };
   }
   // One-line setup: merge the setup-time snapshot into config.expose without
-  // clobbering consumer keys — fill only absent-or-undefined entries.
+  // clobbering consumer keys — fill only absent-or-undefined entries, except
+  // dbTaskPrefix which is always the resolved single source of truth (S6).
   const snapshot: Record<string, string> = {
     dbTaskPrefix: prefix,
     dbHost: readEnv("HOST"),
@@ -514,7 +565,7 @@ export function setupDatabaseTasks(
   };
   const expose = (config.expose ?? {}) as Record<string, unknown>;
   for (const [key, value] of Object.entries(snapshot)) {
-    if (!(key in expose) || expose[key] === undefined) {
+    if (key === "dbTaskPrefix" || !(key in expose) || expose[key] === undefined) {
       expose[key] = value;
     }
   }

@@ -13,4 +13,9 @@ describe("plugin-types — single source (PH3-T1)", () => {
     expectTypeOf(partial.host).toEqualTypeOf<string | undefined>();
     expectTypeOf(partial.port).toEqualTypeOf<number | undefined>();
   });
+
+  it("S10: DbConnectionOptions declara idleTimeoutMillis del Pool por consulta", () => {
+    const options: DbConnectionOptions = { idleTimeoutMillis: 5000 };
+    expectTypeOf(options.idleTimeoutMillis).toEqualTypeOf<number | undefined>();
+  });
 });
