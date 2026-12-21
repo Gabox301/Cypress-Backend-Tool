@@ -3,7 +3,7 @@ import { mount, unmount } from "svelte";
 import App from "../components/App.svelte";
 import { ensureCopyDelegation } from "./copy-delegation";
 import { EntryRegistry } from "./entry-registry";
-import { mountEntry, reserveEntry } from "./mountEntry";
+import { mountEntry, mountEntryInto, reserveEntry } from "./mountEntry";
 import { ensureTooltipDelegation } from "./tooltip-delegation";
 export { mountEntry, reserveEntry };
 
@@ -98,6 +98,62 @@ function watchContainer(container: HTMLElement, doc: Document) {
   }
 }
 
+const ENTRY_ELEMENT_PREFIX = "cabt-entry-";
+
+/**
+ * Reconcilia `EntryRegistry` cuando se adopta un shell clonado de un snapshot
+ * (body swap con el contenedor del plugin incluido, o `ensurePluginMounted`
+ * sobre un contenedor nuevo que ya trae `#cabt-scroll-area`).
+ *
+ * El clon es HTML estático: los registros previos apuntan a los divs del body
+ * viejo (ya detached) y sus componentes Svelte siguen vivos. Sin esto,
+ * `refreshEntry`/`unmount`/`clear` operan sobre nodos invisibles y los
+ * componentes viejos leakean.
+ *
+ * Estrategia: se capturan payloads y logs; se desmontan las instancias viejas
+ * (`EntryRegistry.clear()`); cada id con nodo homólogo `[id^="cabt-entry-"]` en
+ * el contenedor adoptado se re-monta en ese mismo nodo visible (preservando
+ * posición) y se le re-asocia su log. Los ids sin nodo homólogo se descartan.
+ */
+function reconcileAdoptedEntries(container: HTMLElement): void {
+  const entries = EntryRegistry.snapshot().map(({ id, data }) => ({
+    id,
+    data,
+    log: EntryRegistry.get(id)?.log,
+  }));
+  if (entries.length === 0) return;
+  const adoptedNodes = new Map<string, HTMLElement>();
+  for (const element of Array.from(
+    container.querySelectorAll<HTMLElement>(`[id^="${ENTRY_ELEMENT_PREFIX}"]`),
+  )) {
+    const id = element.id.slice(ENTRY_ELEMENT_PREFIX.length);
+    if (!adoptedNodes.has(id)) adoptedNodes.set(id, element);
+  }
+  // Desmonta las instancias viejas (sus elementos estaban detached) y borra
+  // sus registros; los nodos clonados del shell adoptado no se tocan.
+  EntryRegistry.clear();
+  for (const { id, data, log } of entries) {
+    const element = adoptedNodes.get(id);
+    if (!element) continue;
+    mountEntryInto(data, element);
+    if (log) EntryRegistry.setLog(id, log);
+  }
+}
+
+/**
+ * Desmonta y descarta registros cuyos nodos ya no viven en `container` (p.ej.
+ * el contenedor viejo fue eliminado y se monta un shell nuevo vacío): evita
+ * dejar componentes vivos apuntando a DOM detached.
+ */
+function clearStaleEntries(container: HTMLElement): void {
+  for (const { id } of EntryRegistry.snapshot()) {
+    const record = EntryRegistry.get(id);
+    if (record && !container.contains(record.element)) {
+      EntryRegistry.unmount(id);
+    }
+  }
+}
+
 /**
  * Después de un intercambio de body, decide entre:
  * - Re-armar el watcher sobre un contenedor que sobrevivió en el body de
@@ -113,11 +169,13 @@ function reviveOrReArm(doc: Document): void {
   if (existing) {
     // El body de reemplazo ya trae el contenedor (con el shell clonado): se
     // adopta tal cual. El clon es HTML estático sin instancia Svelte viva, así
-    // que montar App aquí duplicaría #cabt-scroll-area y los ids internos.
+    // que montar App aquí duplicaría #cabt-scroll-area y los ids internos. Las
+    // entradas registradas se reconcilian con los nodos clonados visibles.
     mountedInstance = null;
     mountedDocument = doc;
     mountedContainer = existing;
     shellReady = true;
+    reconcileAdoptedEntries(existing);
     watchContainer(existing, doc);
     return;
   }
@@ -165,8 +223,6 @@ function reviveInFreshContainer(doc: Document): void {
     if (log) EntryRegistry.setLog(id, log); // re-asocia el log del registro anterior
   }
 }
-
-const ENTRY_ELEMENT_PREFIX = "cabt-entry-";
 
 /**
  * Elimina los div#cabt-entry-{id} que NO tienen entrada registrada en
@@ -234,9 +290,13 @@ export function ensurePluginMounted(container: HTMLElement, doc: Document): void
   if (container.querySelector("#cabt-scroll-area")) {
     mountedContainer = container;
     shellReady = true;
+    reconcileAdoptedEntries(container);
     watchContainer(container, doc);
     return;
   }
+  // Contenedor nuevo sin shell: registros de contenedores eliminados quedaron
+  // apuntando a DOM detached; se desmontan antes de montar App.
+  clearStaleEntries(container);
   mountedInstance = mount(App, { target: container });
   mountedContainer = container;
   shellReady = true;
@@ -250,4 +310,7 @@ export function teardownPluginUI(): void {
   _observer?.disconnect();
   _observer = null;
   _watchBody = null;
+  // Teardown explícito: las entradas registradas también se desmontan/eliminan;
+  // sin esto sus componentes quedaban vivos apuntando a nodos detached.
+  EntryRegistry.clear();
 }

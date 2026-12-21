@@ -232,3 +232,199 @@ describe("hooks — barrido de placeholders huérfanos", () => {
     expect(document.getElementById("cabt-entry-registered-3")).not.toBeNull();
   });
 });
+
+// S8: la rama de "adoptar shell clonado" (body swap con el contenedor clonado,
+// o ensurePluginMounted sobre un contenedor nuevo que ya trae shell) reemplaza
+// el body pero los registros de EntryRegistry siguen apuntando a los divs del
+// body viejo (detached) y sus EntryPanel siguen montados. Refresh/unmount/clear
+// deben operar sobre los nodos visibles del clon y los componentes viejos deben
+// desmontarse.
+describe("S8 — reconciliación de EntryRegistry al adoptar shell clonado", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    EntryRegistry.clear();
+    teardownPluginUI();
+  });
+
+  afterEach(() => {
+    teardownPluginUI();
+    document.body.innerHTML = "";
+    EntryRegistry.clear();
+  });
+
+  it("re-apunta los registros a los nodos clonados visibles y desmonta los componentes viejos", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-adopt-1"), document);
+    mountEntry(apiCall("s8-adopt-2"), document);
+
+    const oldEl1 = EntryRegistry.get("s8-adopt-1")!.element;
+    const oldComponent1 = EntryRegistry.get("s8-adopt-1")!.component;
+    const oldEl2 = EntryRegistry.get("s8-adopt-2")!.element;
+
+    swapBody(c1);
+    await flush();
+
+    const visible1 = document.getElementById("cabt-entry-s8-adopt-1") as HTMLElement | null;
+    const visible2 = document.getElementById("cabt-entry-s8-adopt-2") as HTMLElement | null;
+    expect(visible1).not.toBeNull();
+    expect(visible2).not.toBeNull();
+    expect(visible1).not.toBe(oldEl1);
+    expect(visible2).not.toBe(oldEl2);
+
+    const record1 = EntryRegistry.get("s8-adopt-1");
+    expect(record1?.element).toBe(visible1);
+    expect(record1?.component).not.toBe(oldComponent1);
+    expect(EntryRegistry.get("s8-adopt-2")?.element).toBe(visible2);
+    expect(visible1!.childElementCount).toBeGreaterThan(0);
+    // Los componentes viejos quedaron desmontados: su DOM renderizado se vació.
+    expect(oldEl1.childElementCount).toBe(0);
+    expect(oldEl2.childElementCount).toBe(0);
+  });
+
+  it("refreshEntry actúa sobre el nodo clonado visible tras la adopción", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-refresh"), document);
+    const oldEl = EntryRegistry.get("s8-refresh")!.element;
+
+    swapBody(c1);
+    await flush();
+
+    const visible = document.getElementById("cabt-entry-s8-refresh") as HTMLElement;
+    const adoptedComponent = EntryRegistry.get("s8-refresh")!.component;
+    visible.dataset.adopted = "yes";
+
+    refreshEntry("s8-refresh");
+
+    const refreshed = EntryRegistry.get("s8-refresh");
+    expect(refreshed?.element).toBe(visible);
+    expect(refreshed?.component).not.toBe(adoptedComponent);
+    expect(visible.isConnected).toBe(true);
+    expect(visible.dataset.adopted).toBe("yes");
+    // El refresh no re-monta nada en el nodo viejo detached.
+    expect(oldEl.childElementCount).toBe(0);
+  });
+
+  it("EntryRegistry.unmount elimina el nodo clonado visible, no el detached", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-unmount"), document);
+    mountEntry(apiCall("s8-keep"), document);
+    const oldEl = EntryRegistry.get("s8-unmount")!.element;
+
+    swapBody(c1);
+    await flush();
+
+    const visible = document.getElementById("cabt-entry-s8-unmount");
+    expect(visible).not.toBeNull();
+    expect(visible).not.toBe(oldEl);
+
+    EntryRegistry.unmount("s8-unmount");
+
+    expect(EntryRegistry.get("s8-unmount")).toBeUndefined();
+    expect(document.getElementById("cabt-entry-s8-unmount")).toBeNull();
+    expect(document.getElementById("cabt-entry-s8-keep")).not.toBeNull();
+    expect(EntryRegistry.get("s8-keep")?.element.isConnected).toBe(true);
+  });
+
+  it("EntryRegistry.clear limpia los nodos clonados visibles del shell adoptado", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-clear-1"), document);
+    mountEntry(apiCall("s8-clear-2"), document);
+
+    swapBody(c1);
+    await flush();
+
+    expect(document.getElementById("cabt-entry-s8-clear-1")).not.toBeNull();
+    expect(document.getElementById("cabt-entry-s8-clear-2")).not.toBeNull();
+
+    EntryRegistry.clear();
+
+    expect(EntryRegistry.size()).toBe(0);
+    expect(document.getElementById("cabt-entry-s8-clear-1")).toBeNull();
+    expect(document.getElementById("cabt-entry-s8-clear-2")).toBeNull();
+  });
+
+  it("reconcilia también cuando ensurePluginMounted adopta un contenedor nuevo con shell clonado", () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-sync"), document);
+    const oldEl = EntryRegistry.get("s8-sync")!.element;
+
+    const cloned = c1.cloneNode(true) as HTMLElement;
+    c1.remove();
+    document.body.appendChild(cloned);
+    ensurePluginMounted(cloned, document);
+
+    const visible = cloned.querySelector("#cabt-entry-s8-sync") as HTMLElement | null;
+    expect(visible).not.toBeNull();
+    expect(EntryRegistry.get("s8-sync")?.element).toBe(visible);
+    expect(oldEl.childElementCount).toBe(0);
+  });
+
+  it("al montar un shell nuevo sin clon, limpia registros stale de contenedores eliminados", () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-stale"), document);
+    const oldEl = EntryRegistry.get("s8-stale")!.element;
+
+    c1.remove();
+    const c2 = freshContainer();
+    ensurePluginMounted(c2, document);
+
+    expect(EntryRegistry.get("s8-stale")).toBeUndefined();
+    expect(EntryRegistry.size()).toBe(0);
+    expect(oldEl.childElementCount).toBe(0);
+  });
+
+  it("descarta registros sin nodo homólogo en el clon y desmonta su componente viejo", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-keep-clone"), document);
+    mountEntry(apiCall("s8-drop-clone"), document);
+    const oldDropped = EntryRegistry.get("s8-drop-clone")!.element;
+
+    const clone = c1.cloneNode(true) as HTMLElement;
+    clone.querySelector("#cabt-entry-s8-drop-clone")?.remove();
+    const newBody = document.createElement("body");
+    newBody.appendChild(clone);
+    document.documentElement.replaceChild(newBody, document.body);
+    await flush();
+
+    expect(EntryRegistry.get("s8-drop-clone")).toBeUndefined();
+    expect(oldDropped.childElementCount).toBe(0);
+    expect(EntryRegistry.get("s8-keep-clone")?.element).toBe(
+      clone.querySelector("#cabt-entry-s8-keep-clone"),
+    );
+  });
+
+  it("conserva el Cypress.Log de las entradas adoptadas y permite re-snapshotear", async () => {
+    const c1 = freshContainer();
+    ensurePluginMounted(c1, document);
+    mountEntry(apiCall("s8-log"), document);
+    const log = { snapshot: vi.fn() };
+    EntryRegistry.setLog("s8-log", log as unknown as { snapshot: (name?: string) => unknown });
+
+    swapBody(c1);
+    await flush();
+
+    expect(EntryRegistry.get("s8-log")?.log).toBe(log);
+    refreshEntry("s8-log");
+    expect(log.snapshot).toHaveBeenCalledWith("assertions");
+  });
+
+  it("teardownPluginUI desmonta las entradas registradas y limpia el registry", () => {
+    ensurePluginMounted(freshContainer(), document);
+    mountEntry(apiCall("s8-teardown"), document);
+    const entryEl = EntryRegistry.get("s8-teardown")!.element;
+    expect(EntryRegistry.size()).toBe(1);
+
+    teardownPluginUI();
+
+    expect(EntryRegistry.size()).toBe(0);
+    expect(EntryRegistry.get("s8-teardown")).toBeUndefined();
+    expect(entryEl.parentElement).toBeNull();
+  });
+});
